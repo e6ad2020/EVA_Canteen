@@ -171,4 +171,21 @@ describe('parseEnv', () => {
       ).toThrow(/JWT_ACCESS_TTL/);
     }
   });
+
+  it('supports optional FIREBASE_SERVICE_ACCOUNT_JSON and normalizes empty strings to undefined', () => {
+    const withRawJson = parseEnv({
+      ...validTestEnv,
+      FIREBASE_SERVICE_ACCOUNT_JSON: '{"project_id":"demo"}',
+      FIREBASE_SERVICE_ACCOUNT_B64: '   ',
+    });
+
+    expect(withRawJson.FIREBASE_SERVICE_ACCOUNT_JSON).toBe('{"project_id":"demo"}');
+    expect(withRawJson.FIREBASE_SERVICE_ACCOUNT_B64).toBeUndefined();
+
+    const withEmptyJson = parseEnv({
+      ...validTestEnv,
+      FIREBASE_SERVICE_ACCOUNT_JSON: '',
+    });
+    expect(withEmptyJson.FIREBASE_SERVICE_ACCOUNT_JSON).toBeUndefined();
+  });
 });

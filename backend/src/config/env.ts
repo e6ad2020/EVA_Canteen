@@ -100,6 +100,7 @@ export const envSchema = z
     SUPABASE_STORAGE_BUCKET: z.string().trim().min(1).default('product-images'),
 
     FIREBASE_SERVICE_ACCOUNT_B64: optionalNonEmptyString,
+    FIREBASE_SERVICE_ACCOUNT_JSON: optionalNonEmptyString,
     PUBLIC_APP_URL: optionalUrlString,
 
     BOOTSTRAP_ADMIN_EMAIL: optionalEmailString,

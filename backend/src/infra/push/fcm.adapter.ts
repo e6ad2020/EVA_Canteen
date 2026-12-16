@@ -10,13 +10,95 @@ import {
 
 const FCM_APP_NAME = 'eva-canteen-fcm';
 
-export function parseFirebaseServiceAccountB64(b64: string): ServiceAccount {
-  const decoded = Buffer.from(b64.trim(), 'base64').toString('utf8');
-  const parsed: unknown = JSON.parse(decoded);
+function unwrapMatchingQuotes(value: string): string {
+  if (
+    value.length >= 2 &&
+    ((value.startsWith("'") && value.endsWith("'")) ||
+      (value.startsWith('"') && value.endsWith('"')))
+  ) {
+    return value.slice(1, -1).trim();
+  }
+  return value;
+}
+
+function parseJsonObjectCandidate(text: string): Record<string, unknown> | null {
+  const normalized = text.replace(/^\uFEFF/, '').trim();
+  if (!normalized.startsWith('{') && !normalized.startsWith('[') && !normalized.startsWith('"')) {
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(normalized);
+    if (typeof parsed === 'string') {
+      const inner = parsed.replace(/^\uFEFF/, '').trim();
+      if (inner.startsWith('{') || inner.startsWith('[')) {
+        parsed = JSON.parse(inner);
+      } else {
+        return null;
+      }
+    }
+  } catch {
+    if (normalized.startsWith('"')) {
+      return null;
+    }
+    throw new Error('Firebase service account payload is not valid JSON.');
+  }
+
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new Error('Firebase service account payload must be a JSON object.');
   }
-  return parsed;
+
+  return parsed as Record<string, unknown>;
+}
+
+function normalizeServiceAccountObject(obj: Record<string, unknown>): ServiceAccount {
+  const normalized: Record<string, unknown> = { ...obj };
+  if (typeof normalized.private_key === 'string') {
+    normalized.private_key = normalized.private_key.replace(/\\n/g, '\n');
+  }
+  if (typeof normalized.privateKey === 'string') {
+    normalized.privateKey = normalized.privateKey.replace(/\\n/g, '\n');
+  }
+  return normalized;
+}
+
+export function parseFirebaseServiceAccountB64(rawInput: string): ServiceAccount {
+  const cleaned = rawInput.replace(/^\uFEFF/, '').trim();
+  if (!cleaned) {
+    throw new Error('Firebase service account payload is empty.');
+  }
+
+  const directObj = parseJsonObjectCandidate(cleaned);
+  if (directObj) {
+    return normalizeServiceAccountObject(directObj);
+  }
+
+  const unquoted = unwrapMatchingQuotes(cleaned)
+    .replace(/^\uFEFF/, '')
+    .trim();
+  const unquotedObj = parseJsonObjectCandidate(unquoted);
+  if (unquotedObj) {
+    return normalizeServiceAccountObject(unquotedObj);
+  }
+
+  const compactB64 = unquoted.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  const remainder = compactB64.length % 4;
+  if (!compactB64 || remainder === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compactB64)) {
+    throw new Error('Firebase service account payload is not valid JSON or Base64.');
+  }
+
+  const paddedB64 = remainder === 0 ? compactB64 : `${compactB64}${'='.repeat(4 - remainder)}`;
+  const decoded = Buffer.from(paddedB64, 'base64')
+    .toString('utf8')
+    .replace(/^\uFEFF/, '')
+    .trim();
+  const decodedObj = parseJsonObjectCandidate(decoded);
+  if (!decodedObj) {
+    throw new Error('Firebase service account payload must be a JSON object.');
+  }
+
+  return normalizeServiceAccountObject(decodedObj);
 }
 
 export class FcmNotificationAdapter implements NotificationPort {

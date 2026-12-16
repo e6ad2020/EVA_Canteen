@@ -11,19 +11,24 @@ export * from './noop.adapter.js';
 export * from './notification.port.js';
 
 export function createNotificationAdapter(
-  env: Pick<Env, 'FIREBASE_SERVICE_ACCOUNT_B64'>,
+  env: Pick<Env, 'FIREBASE_SERVICE_ACCOUNT_B64'> &
+    Partial<Pick<Env, 'FIREBASE_SERVICE_ACCOUNT_JSON'>>,
   logger?: Pick<FastifyBaseLogger, 'info' | 'warn' | 'error'>,
 ): NotificationPort {
-  if (!env.FIREBASE_SERVICE_ACCOUNT_B64) {
+  const rawCredentials = [env.FIREBASE_SERVICE_ACCOUNT_B64, env.FIREBASE_SERVICE_ACCOUNT_JSON].find(
+    (candidate) => typeof candidate === 'string' && candidate.trim().length > 0,
+  );
+
+  if (!rawCredentials) {
     logger?.info(
       { event: 'push_notifications_disabled' },
-      'Push notifications disabled (FIREBASE_SERVICE_ACCOUNT_B64 unset).',
+      'Push notifications disabled (FIREBASE_SERVICE_ACCOUNT_B64 / FIREBASE_SERVICE_ACCOUNT_JSON unset).',
     );
     return new NoopNotificationAdapter();
   }
 
   try {
-    const adapter = FcmNotificationAdapter.fromServiceAccountB64(env.FIREBASE_SERVICE_ACCOUNT_B64);
+    const adapter = FcmNotificationAdapter.fromServiceAccountB64(rawCredentials);
     logger?.info(
       { event: 'push_notifications_enabled' },
       'Push notifications enabled (Firebase Cloud Messaging HTTP v1).',
