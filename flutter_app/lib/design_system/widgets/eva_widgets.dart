@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
@@ -8,8 +9,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/media/eva_image_cache.dart';
 import '../../core/models/domain_models.dart';
-import '../../core/network/eva_socket_client.dart';
-import '../../core/state/canteen_providers.dart';
+import '../../core/network/eva_realtime_client.dart';
+import '../../core/state/i18n_provider.dart';
+import '../../core/state/network_providers.dart';
+import '../../features/catalog/state/catalog_provider.dart';
 import '../eva_theme.dart';
 
 class EvaScaffoldBackground extends StatelessWidget {
@@ -2752,7 +2755,7 @@ class EvaProductImage extends ConsumerWidget {
         trimmed.startsWith('data:')) {
       resolved = trimmed;
     } else {
-      resolved = ref.watch(socketClientProvider).resolveMediaUrl(trimmed);
+      resolved = ref.watch(serverConfigProvider).resolveMediaUrl(trimmed);
     }
 
     Widget content;
@@ -2847,6 +2850,12 @@ class EvaStatusBadge extends StatelessWidget {
         background: tokens.statusDeliveredBg,
         foreground: tokens.statusDeliveredFg,
         icon: Icons.check_circle_rounded,
+      ),
+      OrderStatus.cancelled => EvaStatusBadge(
+        label: label,
+        background: tokens.statusClosedBg,
+        foreground: tokens.statusClosedFg,
+        icon: Icons.cancel_rounded,
       ),
     };
   }
@@ -3355,9 +3364,7 @@ class ConnectionStatusBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final phase = ref.watch(
-      canteenStoreProvider.select((s) => s.connectionPhase),
-    );
+    final phase = ref.watch(connectionPhaseProvider);
     final i18n = ref.watch(i18nProvider);
     final tokens = EvaTokens.of(context);
     final topInset = MediaQuery.paddingOf(context).top;
@@ -3393,10 +3400,16 @@ class ConnectionStatusBanner extends ConsumerWidget {
                     ),
                   ),
                   TextButton(
-                    onPressed: () =>
-                        ref.read(socketClientProvider).reconnectNow(),
+                    onPressed: () {
+                      ref.read(realtimeClientProvider).reconnectNow();
+                      unawaited(
+                        ref
+                            .read(catalogProvider.notifier)
+                            .refreshBootstrap(force: true),
+                      );
+                    },
                     child: Text(
-                      'Retry',
+                      i18n.t('retry_cta'),
                       style: TextStyle(
                         color: tokens.statusPendingFg,
                         fontWeight: FontWeight.w700,

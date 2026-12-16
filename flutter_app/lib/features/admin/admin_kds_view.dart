@@ -7,9 +7,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/localization/eva_i18n.dart';
 import '../../core/models/domain_models.dart';
-import '../../core/state/canteen_providers.dart';
+import '../../core/state/i18n_provider.dart';
 import '../../design_system/eva_theme.dart';
 import '../../design_system/widgets/eva_widgets.dart';
+import '../auth/state/auth_provider.dart';
+import '../catalog/state/catalog_provider.dart';
+import 'state/admin_kds_provider.dart';
 
 class AdminKdsView extends ConsumerStatefulWidget {
   const AdminKdsView({super.key});
@@ -19,14 +22,11 @@ class AdminKdsView extends ConsumerStatefulWidget {
 }
 
 class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
-  static final _archiveDateBtnFmt = DateFormat('yyyy-MM-dd');
+  static final DateFormat _archiveDateBtnFmt = DateFormat('yyyy-MM-dd');
 
-  bool _archiveMode = false;
   OrderStatus _mobileStageTab = OrderStatus.pending;
-  OrderStatus? _archiveStatusFilter;
-  DateTime? _archiveDateFilter;
-  String _searchQuery = '';
-  final _searchCtrl = TextEditingController();
+  final TextEditingController _searchCtrl = TextEditingController();
+  Timer? _searchDebounce;
 
   late final ValueNotifier<DateTime> _nowNotifier = ValueNotifier<DateTime>(
     DateTime.now(),
@@ -37,7 +37,7 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
   void initState() {
     super.initState();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && !_archiveMode) {
+      if (mounted && !ref.read(adminKdsProvider).showArchive) {
         _nowNotifier.value = DateTime.now();
       }
     });
@@ -45,81 +45,70 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _clockTimer?.cancel();
     _nowNotifier.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
 
-  bool _matchesQuery(CanteenOrder order) {
-    final q = _searchQuery.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return order.pickupNumber.toLowerCase().contains(q) ||
-        order.id.toLowerCase().contains(q) ||
-        order.userEmail.toLowerCase().contains(q);
-  }
-
-  Future<void> _pickArchiveDate() async {
+  Future<void> _pickArchiveDate(String? currentDateStr) async {
     final now = DateTime.now();
+    final initial = currentDateStr != null
+        ? (DateTime.tryParse(currentDateStr) ?? now)
+        : now;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _archiveDateFilter ?? now,
+      initialDate: initial,
       firstDate: DateTime(2024, 1, 1),
       lastDate: now.add(const Duration(days: 1)),
     );
     if (picked != null && mounted) {
-      setState(() => _archiveDateFilter = picked);
+      final formatted = _archiveDateBtnFmt.format(picked);
+      unawaited(
+        ref.read(adminKdsProvider.notifier).setFilters(dateFilter: formatted),
+      );
     }
+  }
+
+  void _onSearchChanged(String val) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 260), () {
+      if (mounted) {
+        unawaited(
+          ref.read(adminKdsProvider.notifier).setFilters(searchQuery: val),
+        );
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
-    final (allOrders, isCanteenOpen) = ref.watch(
-      canteenStoreProvider.select((s) => (s.adminOrders, s.isCanteenOpen)),
+    final isAdmin = ref.watch(authProvider.select((AuthState s) => s.isAdmin));
+    final isCanteenOpen = ref.watch(
+      catalogProvider.select((CatalogState s) => s.settings.canteenOpen),
     );
+    final kdsState = ref.watch(adminKdsProvider);
+    final kdsNotifier = ref.read(adminKdsProvider.notifier);
 
-    final todayOrders = allOrders
-        .where((o) => o.isToday && _matchesQuery(o))
-        .toList(growable: false);
-
-    // Oldest pending/preparing first (FIFO kitchen queue), newest delivered first
-    final pendingToday = todayOrders
-        .where((o) => o.status == OrderStatus.pending)
-        .toList()
-      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
-
-    final preparingToday = todayOrders
-        .where((o) => o.status == OrderStatus.preparing)
-        .toList()
-      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
-
-    final deliveredToday = todayOrders
-        .where((o) => o.status == OrderStatus.delivered)
-        .toList()
-      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
-
-    final archiveOrders = allOrders.where((o) {
-      if (!_matchesQuery(o)) return false;
-      if (_archiveStatusFilter != null && o.status != _archiveStatusFilter) {
-        return false;
-      }
-      if (_archiveDateFilter != null &&
-          !o.isPlacedOnDate(_archiveDateFilter!)) {
-        return false;
-      }
-      return true;
-    }).toList(growable: false);
+    final pendingOrders = kdsState.pendingOrders;
+    final preparingOrders = kdsState.preparingOrders;
+    final archiveOrders = switch (kdsState.statusFilter) {
+      OrderStatus.delivered => kdsState.deliveredOrders,
+      OrderStatus.cancelled => kdsState.cancelledOrders,
+      _ => kdsState.archiveOrders,
+    };
 
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final isKanbanWide = constraints.maxWidth >= 960;
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final isKanbanWide = constraints.maxWidth >= 820;
         final isCompactHeader = constraints.maxWidth < 680;
 
         final modeToggle = SegmentedButton<bool>(
           showSelectedIcon: false,
-          segments: [
+          segments: <ButtonSegment<bool>>[
             ButtonSegment<bool>(
               value: false,
               icon: const Icon(Icons.bolt_rounded, size: 16),
@@ -139,23 +128,24 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
               ),
             ),
           ],
-          selected: {_archiveMode},
-          onSelectionChanged: (sel) {
-            setState(() => _archiveMode = sel.first);
+          selected: <bool>{kdsState.showArchive},
+          onSelectionChanged: (Set<bool> sel) {
+            unawaited(kdsNotifier.setShowArchive(sel.first));
           },
         );
 
         final searchField = TextField(
           controller: _searchCtrl,
-          onChanged: (val) => setState(() => _searchQuery = val),
+          onChanged: _onSearchChanged,
           decoration: InputDecoration(
             hintText: i18n.t('kds_search_hint'),
             prefixIcon: const Icon(Icons.search_rounded, size: 20),
-            suffixIcon: _searchQuery.isNotEmpty
+            suffixIcon: _searchCtrl.text.isNotEmpty
                 ? IconButton(
                     onPressed: () {
                       _searchCtrl.clear();
-                      setState(() => _searchQuery = '');
+                      _searchDebounce?.cancel();
+                      unawaited(kdsNotifier.setFilters(searchQuery: ''));
                     },
                     icon: const Icon(Icons.close_rounded, size: 18),
                   )
@@ -165,15 +155,15 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
 
         return EvaFloatingHeaderScaffold(
           initialHeaderHeight: isKanbanWide ? 118.0 : 186.0,
-          headerBuilder: (context, isScrolled) => EvaGlassBar(
+          headerBuilder: (BuildContext context, bool isScrolled) => EvaGlassBar(
             isScrolled: isScrolled,
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
-              children: [
+              children: <Widget>[
                 Row(
-                  children: [
+                  children: <Widget>[
                     Expanded(
                       child: Text(
                         i18n.t('admin_kds_title'),
@@ -183,14 +173,26 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
                       ),
                     ),
                     const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: i18n.t('retry_cta'),
+                      onPressed: kdsState.isLoading
+                          ? null
+                          : () => unawaited(kdsNotifier.refresh()),
+                      icon: const Icon(Icons.refresh_rounded, size: 20),
+                    ),
+                    const SizedBox(width: 4),
                     InkWell(
                       borderRadius: BorderRadius.circular(999),
-                      onTap: () {
-                        HapticFeedback.mediumImpact();
-                        ref
-                            .read(canteenStoreProvider.notifier)
-                            .setCanteenOpen(!isCanteenOpen);
-                      },
+                      onTap: !isAdmin
+                          ? null
+                          : () {
+                              unawaited(HapticFeedback.mediumImpact());
+                              unawaited(
+                                ref
+                                    .read(catalogProvider.notifier)
+                                    .toggleCanteenOpen(),
+                              );
+                            },
                       child: EvaStatusBadge(
                         label: isCanteenOpen
                             ? i18n.t('canteen_open_badge')
@@ -207,87 +209,79 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                if (isCompactHeader) ...[
-                  SizedBox(width: double.infinity, child: modeToggle),
-                  const SizedBox(height: 10),
+                if (isCompactHeader) ...<Widget>[
+                  modeToggle,
+                  const SizedBox(height: 8),
                   searchField,
                 ] else
                   Row(
-                    children: [
-                      Expanded(child: searchField),
-                      const SizedBox(width: 12),
+                    children: <Widget>[
                       modeToggle,
+                      const SizedBox(width: 12),
+                      Expanded(child: searchField),
                     ],
                   ),
-                if (_archiveMode) ...[
+                if (kdsState.showArchive) ...<Widget>[
                   const SizedBox(height: 10),
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
-                      children: [
+                      children: <Widget>[
                         OutlinedButton.icon(
-                          onPressed: _pickArchiveDate,
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 36),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
+                          onPressed: () =>
+                              unawaited(_pickArchiveDate(kdsState.dateFilter)),
                           icon: const Icon(
                             Icons.calendar_today_rounded,
                             size: 15,
                           ),
                           label: Text(
-                            _archiveDateFilter == null
-                                ? (i18n.isRtl ? 'كل التواريخ' : 'All Dates')
-                                : _archiveDateBtnFmt.format(
-                                    _archiveDateFilter!,
-                                  ),
+                            kdsState.dateFilter ??
+                                (i18n.isRtl ? 'كل التواريخ' : 'All dates'),
                           ),
                         ),
-                        if (_archiveDateFilter != null)
+                        if (kdsState.dateFilter != null)
                           IconButton(
                             tooltip: i18n.isRtl ? 'مسح التاريخ' : 'Clear date',
-                            onPressed: () =>
-                                setState(() => _archiveDateFilter = null),
+                            onPressed: () => unawaited(
+                              kdsNotifier.setFilters(dateFilter: null),
+                            ),
                             icon: const Icon(Icons.filter_alt_off_rounded),
                           ),
                         const SizedBox(width: 8),
                         FilterChip(
-                          selected: _archiveStatusFilter == null,
+                          selected: kdsState.statusFilter == null,
                           label: Text(i18n.t('all_categories')),
-                          onSelected: (_) =>
-                              setState(() => _archiveStatusFilter = null),
-                        ),
-                        const SizedBox(width: 6),
-                        FilterChip(
-                          selected: _archiveStatusFilter == OrderStatus.pending,
-                          label: Text(i18n.t('status_pending')),
-                          onSelected: (_) => setState(
-                            () => _archiveStatusFilter = OrderStatus.pending,
+                          onSelected: (_) => unawaited(
+                            kdsNotifier.setFilters(statusFilter: null),
                           ),
                         ),
                         const SizedBox(width: 6),
                         FilterChip(
                           selected:
-                              _archiveStatusFilter == OrderStatus.preparing,
-                          label: Text(i18n.t('status_preparing')),
-                          onSelected: (_) => setState(
-                            () => _archiveStatusFilter = OrderStatus.preparing,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        FilterChip(
-                          selected:
-                              _archiveStatusFilter == OrderStatus.delivered,
+                              kdsState.statusFilter == OrderStatus.delivered,
                           label: Text(i18n.t('status_delivered')),
-                          onSelected: (_) => setState(
-                            () => _archiveStatusFilter = OrderStatus.delivered,
+                          onSelected: (_) => unawaited(
+                            kdsNotifier.setFilters(
+                              statusFilter: OrderStatus.delivered,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        FilterChip(
+                          selected:
+                              kdsState.statusFilter == OrderStatus.cancelled,
+                          label: Text(i18n.t('status_cancelled')),
+                          onSelected: (_) => unawaited(
+                            kdsNotifier.setFilters(
+                              statusFilter: OrderStatus.cancelled,
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
                 ],
-                if (!_archiveMode && !isKanbanWide) ...[
+                if (!kdsState.showArchive && !isKanbanWide) ...<Widget>[
                   const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,
@@ -296,38 +290,34 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
                       style: const ButtonStyle(
                         visualDensity: VisualDensity.compact,
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        padding: WidgetStatePropertyAll(
+                        padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
                           EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                         ),
                       ),
-                      segments: [
-                        ButtonSegment(
+                      segments: <ButtonSegment<OrderStatus>>[
+                        ButtonSegment<OrderStatus>(
                           value: OrderStatus.pending,
                           label: Text(
-                            '${i18n.t('status_pending')} (${pendingToday.length})',
+                            '${i18n.t('status_pending')} (${pendingOrders.length})',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        ButtonSegment(
+                        ButtonSegment<OrderStatus>(
                           value: OrderStatus.preparing,
                           label: Text(
-                            '${i18n.t('status_preparing')} (${preparingToday.length})',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        ButtonSegment(
-                          value: OrderStatus.delivered,
-                          label: Text(
-                            '${i18n.t('status_delivered')} (${deliveredToday.length})',
+                            '${i18n.t('status_preparing')} (${preparingOrders.length})',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
-                      selected: {_mobileStageTab},
-                      onSelectionChanged: (sel) {
+                      selected: <OrderStatus>{
+                        _mobileStageTab == OrderStatus.preparing
+                            ? OrderStatus.preparing
+                            : OrderStatus.pending,
+                      },
+                      onSelectionChanged: (Set<OrderStatus> sel) {
                         setState(() => _mobileStageTab = sel.first);
                       },
                     ),
@@ -336,90 +326,102 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
               ],
             ),
           ),
-          bodyBuilder: (context, topClearance, _) => _archiveMode
-              ? _buildArchiveList(
-                  context,
-                  archiveOrders,
-                  i18n,
-                  tokens,
-                  topClearance,
-                )
-              : isKanbanWide
-              ? Padding(
-                  padding: EdgeInsets.fromLTRB(16, topClearance + 8, 16, 16),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: _KdsStageColumn(
-                          title: i18n.t('status_pending'),
-                          count: pendingToday.length,
-                          headerBg: tokens.statusPendingBg,
-                          headerFg: tokens.statusPendingFg,
-                          icon: Icons.schedule_rounded,
-                          orders: pendingToday,
-                          nowNotifier: _nowNotifier,
-                          emptyLabel: i18n.t('kds_empty_column'),
-                        ),
+          bodyBuilder:
+              (BuildContext context, double topClearance, _) =>
+                  kdsState.showArchive
+                  ? _buildArchiveList(
+                      context,
+                      archiveOrders,
+                      kdsState,
+                      i18n,
+                      tokens,
+                      topClearance,
+                    )
+                  : isKanbanWide
+                  ? Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        topClearance + 8,
+                        16,
+                        16,
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: _KdsStageColumn(
-                          title: i18n.t('status_preparing'),
-                          count: preparingToday.length,
-                          headerBg: tokens.statusPreparingBg,
-                          headerFg: tokens.statusPreparingFg,
-                          icon: Icons.soup_kitchen_rounded,
-                          orders: preparingToday,
-                          nowNotifier: _nowNotifier,
-                          emptyLabel: i18n.t('kds_empty_column'),
-                        ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Expanded(
+                            child: _KdsStageColumn(
+                              title: i18n.t('status_pending'),
+                              count: pendingOrders.length,
+                              headerBg: tokens.statusPendingBg,
+                              headerFg: tokens.statusPendingFg,
+                              icon: Icons.schedule_rounded,
+                              orders: pendingOrders,
+                              nowNotifier: _nowNotifier,
+                              emptyLabel: i18n.t('kds_empty_column'),
+                              hasMore: kdsState.hasMore,
+                              isLoadingMore: kdsState.isLoadingMore,
+                              loadMoreLabel: i18n.t('load_more_cta'),
+                              onLoadMore: () =>
+                                  unawaited(kdsNotifier.loadMore()),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: _KdsStageColumn(
+                              title: i18n.t('status_preparing'),
+                              count: preparingOrders.length,
+                              headerBg: tokens.statusPreparingBg,
+                              headerFg: tokens.statusPreparingFg,
+                              icon: Icons.soup_kitchen_rounded,
+                              orders: preparingOrders,
+                              nowNotifier: _nowNotifier,
+                              emptyLabel: i18n.t('kds_empty_column'),
+                              hasMore: kdsState.hasMore,
+                              isLoadingMore: kdsState.isLoadingMore,
+                              loadMoreLabel: i18n.t('load_more_cta'),
+                              onLoadMore: () =>
+                                  unawaited(kdsNotifier.loadMore()),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: _KdsStageColumn(
-                          title: i18n.t('status_delivered'),
-                          count: deliveredToday.length,
-                          headerBg: tokens.statusDeliveredBg,
-                          headerFg: tokens.statusDeliveredFg,
-                          icon: Icons.check_circle_rounded,
-                          orders: deliveredToday,
-                          nowNotifier: _nowNotifier,
-                          emptyLabel: i18n.t('kds_empty_column'),
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              : _buildMobileStageList(
-                  switch (_mobileStageTab) {
-                    OrderStatus.pending => pendingToday,
-                    OrderStatus.preparing => preparingToday,
-                    OrderStatus.delivered => deliveredToday,
-                  },
-                  i18n,
-                  tokens,
-                  topClearance,
-                ),
+                    )
+                  : _buildMobileStageList(
+                      _mobileStageTab == OrderStatus.preparing
+                          ? preparingOrders
+                          : pendingOrders,
+                      kdsState,
+                      i18n,
+                      tokens,
+                      topClearance,
+                    ),
         );
       },
     );
   }
 
   Widget _buildMobileStageList(
-    List<CanteenOrder> orders,
+    List<OrderModel> orders,
+    AdminKdsState kdsState,
     EvaTranslator i18n,
     EvaTokens tokens,
     double topClearance,
   ) {
     final navClearance = EvaFloatingNavBar.bottomClearance(context);
+    if (kdsState.isLoading && orders.isEmpty) {
+      return Padding(
+        padding: EdgeInsets.only(top: topClearance, bottom: navClearance),
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
     if (orders.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: topClearance, bottom: navClearance),
         child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: [
+            children: <Widget>[
               Icon(
                 Icons.inbox_rounded,
                 size: 48,
@@ -445,25 +447,46 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
         16,
         20 + navClearance,
       ),
-      itemCount: orders.length,
+      itemCount: orders.length + (kdsState.hasMore ? 1 : 0),
       separatorBuilder: (_, _) => const SizedBox(height: 12),
-      itemBuilder: (context, idx) => _KdsTicketCard(
-        key: ValueKey('kds_mobile_${orders[idx].id}'),
-        order: orders[idx],
-        nowNotifier: _nowNotifier,
-        showFullDate: false,
-      ),
+      itemBuilder: (BuildContext context, int idx) {
+        if (idx >= orders.length) {
+          return Center(
+            child: kdsState.isLoadingMore
+                ? const CircularProgressIndicator()
+                : OutlinedButton(
+                    onPressed: () =>
+                        unawaited(ref.read(adminKdsProvider.notifier).loadMore()),
+                    child: Text(i18n.t('load_more_cta')),
+                  ),
+          );
+        }
+        return _KdsTicketCard(
+          key: ValueKey<String>('kds_mobile_${orders[idx].id}'),
+          order: orders[idx],
+          nowNotifier: _nowNotifier,
+          showFullDate: false,
+        );
+      },
     );
   }
 
   Widget _buildArchiveList(
     BuildContext context,
-    List<CanteenOrder> orders,
+    List<OrderModel> orders,
+    AdminKdsState kdsState,
     EvaTranslator i18n,
     EvaTokens tokens,
     double topClearance,
   ) {
     final navClearance = EvaFloatingNavBar.bottomClearance(context);
+    if (kdsState.isLoading && orders.isEmpty) {
+      return Padding(
+        padding: EdgeInsets.only(top: topClearance, bottom: navClearance),
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
     if (orders.isEmpty) {
       return Padding(
         padding: EdgeInsets.only(top: topClearance, bottom: navClearance),
@@ -485,19 +508,32 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
         20,
         24 + navClearance,
       ),
-      itemCount: orders.length,
+      itemCount: orders.length + (kdsState.hasMore ? 1 : 0),
       separatorBuilder: (_, _) => const SizedBox(height: 12),
-      itemBuilder: (context, idx) => Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 820),
-          child: _KdsTicketCard(
-            key: ValueKey('kds_archive_${orders[idx].id}'),
-            order: orders[idx],
-            nowNotifier: _nowNotifier,
-            showFullDate: true,
+      itemBuilder: (BuildContext context, int idx) {
+        if (idx >= orders.length) {
+          return Center(
+            child: kdsState.isLoadingMore
+                ? const CircularProgressIndicator()
+                : OutlinedButton(
+                    onPressed: () =>
+                        unawaited(ref.read(adminKdsProvider.notifier).loadMore()),
+                    child: Text(i18n.t('load_more_cta')),
+                  ),
+          );
+        }
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: _KdsTicketCard(
+              key: ValueKey<String>('kds_archive_${orders[idx].id}'),
+              order: orders[idx],
+              nowNotifier: _nowNotifier,
+              showFullDate: true,
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -512,6 +548,10 @@ class _KdsStageColumn extends StatelessWidget {
     required this.orders,
     required this.nowNotifier,
     required this.emptyLabel,
+    required this.hasMore,
+    required this.isLoadingMore,
+    required this.loadMoreLabel,
+    required this.onLoadMore,
   });
 
   final String title;
@@ -519,9 +559,13 @@ class _KdsStageColumn extends StatelessWidget {
   final Color headerBg;
   final Color headerFg;
   final IconData icon;
-  final List<CanteenOrder> orders;
+  final List<OrderModel> orders;
   final ValueNotifier<DateTime> nowNotifier;
   final String emptyLabel;
+  final bool hasMore;
+  final bool isLoadingMore;
+  final String loadMoreLabel;
+  final VoidCallback onLoadMore;
 
   @override
   Widget build(BuildContext context) {
@@ -533,7 +577,7 @@ class _KdsStageColumn extends StatelessWidget {
         border: Border.all(color: tokens.borderSubtle),
       ),
       child: Column(
-        children: [
+        children: <Widget>[
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
@@ -543,31 +587,33 @@ class _KdsStageColumn extends StatelessWidget {
               ),
             ),
             child: Row(
-              children: [
+              children: <Widget>[
                 Icon(icon, size: 18, color: headerFg),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     title,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      color: headerFg,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.titleMedium?.copyWith(color: headerFg),
                   ),
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 3,
+                    horizontal: 9,
+                    vertical: 2,
                   ),
                   decoration: BoxDecoration(
-                    color: headerFg.withValues(alpha: 0.16),
+                    color: headerFg.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
                     '$count',
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       color: headerFg,
+                      fontWeight: FontWeight.w700,
                       fontFeatures: EvaThemeBuilder.tabularNums,
                     ),
                   ),
@@ -591,14 +637,26 @@ class _KdsStageColumn extends StatelessWidget {
                   )
                 : ListView.separated(
                     padding: const EdgeInsets.all(12),
-                    itemCount: orders.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (context, idx) => _KdsTicketCard(
-                      key: ValueKey('kds_col_${orders[idx].id}'),
-                      order: orders[idx],
-                      nowNotifier: nowNotifier,
-                      showFullDate: false,
-                    ),
+                    itemCount: orders.length + (hasMore ? 1 : 0),
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (BuildContext context, int idx) {
+                      if (idx >= orders.length) {
+                        return Center(
+                          child: isLoadingMore
+                              ? const CircularProgressIndicator()
+                              : TextButton(
+                                  onPressed: onLoadMore,
+                                  child: Text(loadMoreLabel),
+                                ),
+                        );
+                      }
+                      return _KdsTicketCard(
+                        key: ValueKey<String>('kds_col_${orders[idx].id}'),
+                        order: orders[idx],
+                        nowNotifier: nowNotifier,
+                        showFullDate: false,
+                      );
+                    },
                   ),
           ),
         ],
@@ -616,16 +674,11 @@ class _KdsElapsedTimerPill extends StatelessWidget {
   final DateTime orderTimestamp;
   final ValueNotifier<DateTime> nowNotifier;
 
-  static String _formatElapsed(Duration diff) {
-    final safe = diff.isNegative ? Duration.zero : diff;
-    final mins = safe.inMinutes;
-    final secs = safe.inSeconds % 60;
-    if (mins >= 60) {
-      final hrs = mins ~/ 60;
-      final remMins = mins % 60;
-      return '${hrs}h ${remMins.toString().padLeft(2, '0')}m';
-    }
-    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  String _formatElapsed(Duration d) {
+    final safeSecs = d.isNegative ? 0 : d.inSeconds;
+    final mins = safeSecs ~/ 60;
+    final secs = safeSecs % 60;
+    return '$mins:${secs.toString().padLeft(2, '0')}';
   }
 
   @override
@@ -633,21 +686,18 @@ class _KdsElapsedTimerPill extends StatelessWidget {
     final tokens = EvaTokens.of(context);
     return ValueListenableBuilder<DateTime>(
       valueListenable: nowNotifier,
-      builder: (context, now, _) {
+      builder: (BuildContext context, DateTime now, _) {
         final elapsed = now.difference(orderTimestamp);
         final isOverdue = elapsed.inMinutes >= 5;
         return Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 8,
-            vertical: 4,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
             color: isOverdue ? tokens.statusClosedBg : tokens.surfaceSubtle,
             borderRadius: BorderRadius.circular(999),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            children: [
+            children: <Widget>[
               Icon(
                 Icons.timer_outlined,
                 size: 13,
@@ -678,333 +728,440 @@ class _KdsTicketCard extends ConsumerWidget {
     required this.showFullDate,
   });
 
-  static final _fullDateFmt = DateFormat('yyyy-MM-dd • HH:mm');
-  static final _shortTimeFmt = DateFormat('HH:mm');
+  static final DateFormat _fullDateFmt = DateFormat('yyyy-MM-dd • HH:mm');
+  static final DateFormat _shortTimeFmt = DateFormat('HH:mm');
 
-  final CanteenOrder order;
+  final OrderModel order;
   final ValueNotifier<DateTime> nowNotifier;
   final bool showFullDate;
 
-  String _paymentLabel(EvaTranslator i18n, String method) {
+  String _paymentLabel(EvaTranslator i18n, PaymentMethod method) {
     return switch (method) {
-      'card' => i18n.t('payment_card'),
-      'wallet' => i18n.t('payment_wallet'),
-      _ => i18n.t('payment_cash'),
+      PaymentMethod.card => i18n.t('payment_card'),
+      PaymentMethod.wallet => i18n.t('payment_wallet'),
+      PaymentMethod.cash => i18n.t('payment_cash'),
     };
   }
 
-  IconData _paymentIcon(String method) {
+  IconData _paymentIcon(PaymentMethod method) {
     return switch (method) {
-      'card' => Icons.credit_card_rounded,
-      'wallet' => Icons.account_balance_wallet_rounded,
-      _ => Icons.payments_outlined,
+      PaymentMethod.card => Icons.credit_card_rounded,
+      PaymentMethod.wallet => Icons.account_balance_wallet_rounded,
+      PaymentMethod.cash => Icons.payments_outlined,
     };
+  }
+
+  Future<void> _promptAndCancelOrder(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final i18n = ref.read(i18nProvider);
+    final reason = await showDialog<String?>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return _KdsCancelOrderDialog(
+          title: i18n.t('cancel_order_confirm_title'),
+          body: i18n.t('cancel_order_confirm_body'),
+          reasonHint: i18n.t('cancel_order_reason_hint'),
+          dismissLabel: i18n.t('cancel_cta'),
+          confirmLabel: i18n.t('cancel_order_cta'),
+        );
+      },
+    );
+
+    if (reason == null || !context.mounted) {
+      return;
+    }
+
+    try {
+      await ref
+          .read(adminKdsProvider.notifier)
+          .updateOrderStatus(
+            orderId: order.id,
+            status: OrderStatus.cancelled,
+            cancelReason: reason.isEmpty ? null : reason,
+          );
+    } catch (_) {
+      // Handled by uiNoticeProvider.
+    }
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
-    final notifier = ref.read(canteenStoreProvider.notifier);
+    final notifier = ref.read(adminKdsProvider.notifier);
+    final isMutating = ref.watch(
+      adminKdsProvider.select(
+        (AdminKdsState s) => s.isMutating && s.mutatingOrderId == order.id,
+      ),
+    );
 
-    final isLiveActiveTicket = order.status != OrderStatus.delivered;
+    final createdAt = order.createdDateTime ?? DateTime.now();
+    final isLiveActiveTicket = order.status.isLive;
     final timeFormatted = showFullDate
-        ? _fullDateFmt.format(order.timestamp.toLocal())
-        : _shortTimeFmt.format(order.timestamp.toLocal());
+        ? _fullDateFmt.format(createdAt.toLocal())
+        : _shortTimeFmt.format(createdAt.toLocal());
 
     final cardContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Ticket Header: #PickupNumber + Time + Live Elapsed Clock + Overflow
+      children: <Widget>[
         Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 4,
-              ),
-              decoration: BoxDecoration(
-                color: tokens.brandSoftBg,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                order.pickupNumber,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  color: tokens.brandPrimary,
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: EvaThemeBuilder.tabularNums,
+          children: <Widget>[
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.brandSoftBg,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  order.orderNumber,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: tokens.brandPrimary,
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: EvaThemeBuilder.tabularNums,
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 timeFormatted,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   fontFeatures: EvaThemeBuilder.tabularNums,
                 ),
               ),
             ),
+            const SizedBox(width: 4),
             if (!showFullDate && isLiveActiveTicket)
               _KdsElapsedTimerPill(
-                orderTimestamp: order.timestamp,
+                orderTimestamp: createdAt,
                 nowNotifier: nowNotifier,
               )
-            else if (showFullDate)
+            else if (showFullDate || order.status.isTerminal)
               EvaStatusBadge.forOrderStatus(
                 context: context,
                 status: order.status,
-                label: switch (order.status) {
-                  OrderStatus.pending => i18n.t('status_pending'),
-                  OrderStatus.preparing => i18n.t('status_preparing'),
-                  OrderStatus.delivered => i18n.t('status_delivered'),
+                label: i18n.t('status_${order.status.name}'),
+              ),
+            if (isLiveActiveTicket)
+              PopupMenuButton<OrderStatus>(
+                tooltip: i18n.t('edit_button'),
+                enabled: !isMutating,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                icon: Icon(
+                  Icons.more_vert_rounded,
+                  size: 18,
+                  color: tokens.textSecondary,
+                ),
+                onSelected: (OrderStatus next) {
+                  unawaited(HapticFeedback.selectionClick());
+                  if (next == OrderStatus.cancelled) {
+                    unawaited(_promptAndCancelOrder(context, ref));
+                  } else {
+                    unawaited(
+                      notifier.updateOrderStatus(
+                        orderId: order.id,
+                        status: next,
+                      ),
+                    );
+                  }
                 },
+                itemBuilder: (BuildContext context) =>
+                    <PopupMenuEntry<OrderStatus>>[
+                      if (order.status == OrderStatus.pending)
+                        PopupMenuItem<OrderStatus>(
+                          value: OrderStatus.preparing,
+                          child: Text(i18n.t('status_preparing')),
+                        ),
+                      if (order.status == OrderStatus.preparing)
+                        PopupMenuItem<OrderStatus>(
+                          value: OrderStatus.delivered,
+                          child: Text(i18n.t('status_delivered')),
+                        ),
+                      PopupMenuItem<OrderStatus>(
+                        value: OrderStatus.cancelled,
+                        child: Text(
+                          i18n.t('cancel_order_cta'),
+                          style: TextStyle(color: tokens.statusClosedFg),
+                        ),
+                      ),
+                    ],
               ),
-            PopupMenuButton<OrderStatus>(
-              tooltip: 'Change stage',
-              icon: Icon(
-                Icons.more_vert_rounded,
-                size: 18,
-                color: tokens.textSecondary,
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: <Widget>[
+            EvaAvatar(
+              profilePic: order.userProfilePic ?? 'pic2',
+              radius: 14,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                order.userEmail ?? i18n.t('guest_mode_short'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: tokens.textPrimary,
+                ),
               ),
-              onSelected: (next) {
-                HapticFeedback.selectionClick();
-                notifier.updateOrderStatus(order.id, next);
-              },
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: OrderStatus.pending,
-                  child: Text(i18n.t('status_pending')),
-                ),
-                PopupMenuItem(
-                  value: OrderStatus.preparing,
-                  child: Text(i18n.t('status_preparing')),
-                ),
-                PopupMenuItem(
-                  value: OrderStatus.delivered,
-                  child: Text(i18n.t('status_delivered')),
-                ),
-              ],
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: 3,
+              ),
+              decoration: BoxDecoration(
+                color: tokens.surfaceSubtle,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    _paymentIcon(order.paymentMethod),
+                    size: 13,
+                    color: tokens.textSecondary,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    _paymentLabel(i18n, order.paymentMethod),
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-
-        const SizedBox(height: 10),
-
-            // Customer Identity & Payment Method
-            Row(
-              children: [
-                EvaAvatar(profilePic: order.userProfilePic, radius: 14),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Divider(height: 1, color: tokens.borderSubtle),
+        ),
+        for (final line in order.regularItems)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Container(
+                  width: 26,
+                  height: 24,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: tokens.brandSoftBg,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '${line.quantity}×',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: tokens.brandPrimary,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: EvaThemeBuilder.tabularNums,
+                    ),
+                  ),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    order.userEmail,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: tokens.textPrimary,
+                    i18n.t(line.nameKey),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _paymentIcon(order.paymentMethod),
-                        size: 13,
-                        color: tokens.textSecondary,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        _paymentLabel(i18n, order.paymentMethod),
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
-                    ],
+                const SizedBox(width: 6),
+                Text(
+                  i18n.formatPrice(line.unitPrice * line.quantity),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontFeatures: EvaThemeBuilder.tabularNums,
                   ),
                 ),
               ],
             ),
-
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Divider(height: 1, color: tokens.borderSubtle),
-            ),
-
-            // Inline Ticket Items (No popup needed!)
-            for (final line in order.regularItems)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 26,
-                      height: 24,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: tokens.brandSoftBg,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        '${line.quantity}×',
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(
-                              color: tokens.brandPrimary,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: EvaThemeBuilder.tabularNums,
-                            ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        i18n.t(line.nameKey),
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      i18n.formatPrice(line.price * line.quantity),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontFeatures: EvaThemeBuilder.tabularNums,
-                      ),
-                    ),
-                  ],
+          ),
+        for (final disc in order.discountItems)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  Icons.local_offer_rounded,
+                  size: 13,
+                  color: tokens.statusDeliveredFg,
                 ),
-              ),
-
-            for (final disc in order.discountItems)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.local_offer_rounded,
-                      size: 13,
-                      color: tokens.statusDeliveredFg,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        i18n.t(disc.nameKey),
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: tokens.statusDeliveredFg,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      i18n.formatPrice(disc.price),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: tokens.statusDeliveredFg,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: EvaThemeBuilder.tabularNums,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-            const SizedBox(height: 8),
-
-            // Footer: Total & 1-Tap Stage Advance CTA
-            Row(
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      i18n.t('total_label'),
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                    Text(
-                      i18n.formatPrice(order.totalAmount),
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: EvaThemeBuilder.tabularNums,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 6),
                 Expanded(
-                  child: switch (order.status) {
-                    OrderStatus.pending => FilledButton.icon(
-                      onPressed: () {
-                        HapticFeedback.mediumImpact();
-                        notifier.updateOrderStatus(
-                          order.id,
-                          OrderStatus.preparing,
-                        );
-                      },
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 42),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                      ),
-                      icon: const Icon(Icons.soup_kitchen_rounded, size: 17),
-                      label: Text(
-                        i18n.t('kds_start_preparing'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                  child: Text(
+                    i18n.t(disc.nameKey),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: tokens.statusDeliveredFg,
+                      fontWeight: FontWeight.w600,
                     ),
-                    OrderStatus.preparing => FilledButton.icon(
-                      onPressed: () {
-                        HapticFeedback.heavyImpact();
-                        notifier.updateOrderStatus(
-                          order.id,
-                          OrderStatus.delivered,
-                        );
-                      },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: tokens.statusDeliveredFg,
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(0, 42),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                      ),
-                      icon: const Icon(Icons.check_circle_rounded, size: 17),
-                      label: Text(
-                        i18n.t('kds_mark_delivered'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    OrderStatus.delivered => OutlinedButton.icon(
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        notifier.updateOrderStatus(
-                          order.id,
-                          OrderStatus.pending,
-                        );
-                      },
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 38),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                      ),
-                      icon: const Icon(Icons.undo_rounded, size: 15),
-                      label: Text(
-                        i18n.t('kds_reopen_pending'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  },
+                  ),
+                ),
+                Text(
+                  '-${i18n.formatPrice(disc.unitPrice.abs())}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: tokens.statusDeliveredFg,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: EvaThemeBuilder.tabularNums,
+                  ),
                 ),
               ],
+            ),
+          ),
+        if (order.status == OrderStatus.cancelled &&
+            order.cancelReason != null &&
+            order.cancelReason!.trim().isNotEmpty) ...<Widget>[
+          const SizedBox(height: 6),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: tokens.statusClosedBg,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              order.cancelReason!.trim(),
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: tokens.statusClosedFg,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 8),
+        Row(
+          children: <Widget>[
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  i18n.t('total_label'),
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+                Text(
+                  i18n.formatPrice(order.totalAmount),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: EvaThemeBuilder.tabularNums,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: switch (order.status) {
+                OrderStatus.pending => Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: isMutating
+                            ? null
+                            : () {
+                                unawaited(HapticFeedback.mediumImpact());
+                                unawaited(
+                                  notifier.updateOrderStatus(
+                                    orderId: order.id,
+                                    status: OrderStatus.preparing,
+                                  ),
+                                );
+                              },
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        icon: const Icon(Icons.soup_kitchen_rounded, size: 17),
+                        label: Text(
+                          i18n.t('kds_start_preparing'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton.outlined(
+                      tooltip: i18n.t('cancel_order_cta'),
+                      onPressed: isMutating
+                          ? null
+                          : () => unawaited(_promptAndCancelOrder(context, ref)),
+                      icon: Icon(
+                        Icons.cancel_outlined,
+                        size: 18,
+                        color: tokens.statusClosedFg,
+                      ),
+                    ),
+                  ],
+                ),
+                OrderStatus.preparing => Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: isMutating
+                            ? null
+                            : () {
+                                unawaited(HapticFeedback.heavyImpact());
+                                unawaited(
+                                  notifier.updateOrderStatus(
+                                    orderId: order.id,
+                                    status: OrderStatus.delivered,
+                                  ),
+                                );
+                              },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: tokens.statusDeliveredFg,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        icon: const Icon(Icons.check_circle_rounded, size: 17),
+                        label: Text(
+                          i18n.t('kds_mark_delivered'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton.outlined(
+                      tooltip: i18n.t('cancel_order_cta'),
+                      onPressed: isMutating
+                          ? null
+                          : () => unawaited(_promptAndCancelOrder(context, ref)),
+                      icon: Icon(
+                        Icons.cancel_outlined,
+                        size: 18,
+                        color: tokens.statusClosedFg,
+                      ),
+                    ),
+                  ],
+                ),
+                OrderStatus.delivered || OrderStatus.cancelled => Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: EvaStatusBadge.forOrderStatus(
+                    context: context,
+                    status: order.status,
+                    label: i18n.t('status_${order.status.name}'),
+                  ),
+                ),
+              },
             ),
           ],
-        );
+        ),
+      ],
+    );
 
     if (!isLiveActiveTicket) {
       return RepaintBoundary(
@@ -1022,8 +1179,8 @@ class _KdsTicketCard extends ConsumerWidget {
       child: ValueListenableBuilder<DateTime>(
         valueListenable: nowNotifier,
         child: cardContent,
-        builder: (context, now, child) {
-          final isOverdue = now.difference(order.timestamp).inMinutes >= 5;
+        builder: (BuildContext context, DateTime now, Widget? child) {
+          final isOverdue = now.difference(createdAt).inMinutes >= 5;
           return EvaSurfaceCard(
             borderRadius: 14,
             borderColor: isOverdue ? tokens.accentAppetite : tokens.borderSubtle,
@@ -1033,6 +1190,69 @@ class _KdsTicketCard extends ConsumerWidget {
           );
         },
       ),
+    );
+  }
+}
+
+class _KdsCancelOrderDialog extends StatefulWidget {
+  const _KdsCancelOrderDialog({
+    required this.title,
+    required this.body,
+    required this.reasonHint,
+    required this.dismissLabel,
+    required this.confirmLabel,
+  });
+
+  final String title;
+  final String body;
+  final String reasonHint;
+  final String dismissLabel;
+  final String confirmLabel;
+
+  @override
+  State<_KdsCancelOrderDialog> createState() => _KdsCancelOrderDialogState();
+}
+
+class _KdsCancelOrderDialogState extends State<_KdsCancelOrderDialog> {
+  final TextEditingController _reasonCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _reasonCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = EvaTokens.of(context);
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(widget.body),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _reasonCtrl,
+            maxLines: 2,
+            decoration: InputDecoration(hintText: widget.reasonHint),
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: Text(widget.dismissLabel),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: tokens.statusClosedFg,
+          ),
+          onPressed: () => Navigator.of(context).pop(_reasonCtrl.text.trim()),
+          child: Text(widget.confirmLabel),
+        ),
+      ],
     );
   }
 }

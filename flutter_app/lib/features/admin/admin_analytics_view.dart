@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
@@ -8,9 +9,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/localization/eva_i18n.dart';
 import '../../core/models/domain_models.dart';
-import '../../core/state/canteen_providers.dart';
+import '../../core/network/api_error.dart';
+import '../../core/state/i18n_provider.dart';
+import '../../core/state/ui_notice_provider.dart';
 import '../../design_system/eva_theme.dart';
 import '../../design_system/widgets/eva_widgets.dart';
+import '../catalog/state/catalog_provider.dart';
+import 'state/admin_analytics_provider.dart';
 
 class AdminAnalyticsView extends ConsumerStatefulWidget {
   const AdminAnalyticsView({super.key});
@@ -21,24 +26,36 @@ class AdminAnalyticsView extends ConsumerStatefulWidget {
 
 class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
   bool _showRevenueChart = false;
-  late int _selectedMonth;
-  late int _selectedYear;
 
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-    final existing = ref.read(canteenStoreProvider).analytics;
-    _selectedMonth = existing?.selectedMonth ?? now.month;
-    _selectedYear = existing?.selectedYear ?? now.year;
-
     Future.microtask(() {
       if (mounted) {
-        ref
-            .read(canteenStoreProvider.notifier)
-            .requestAnalytics(month: _selectedMonth, year: _selectedYear);
+        unawaited(ref.read(adminAnalyticsProvider.notifier).load());
       }
     });
+  }
+
+  Future<void> _restockProduct(SalesRankItem prod) async {
+    final i18n = ref.read(i18nProvider);
+    try {
+      await ref.read(catalogProvider.notifier).updateProduct(
+        id: prod.id,
+        quantity: prod.quantity + 20,
+      );
+      await ref.read(adminAnalyticsProvider.notifier).load();
+      if (mounted) {
+        ref.read(uiNoticeProvider.notifier).show(i18n.t('save_cta'));
+      }
+    } catch (error) {
+      if (mounted) {
+        ref.read(uiNoticeProvider.notifier).show(
+          localizeApiError(error, i18n),
+          isError: true,
+        );
+      }
+    }
   }
 
   int _daysInMonth(int year, int month) {
@@ -49,19 +66,51 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
   Widget build(BuildContext context) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
-    final (snap, products) = ref.watch(
-      canteenStoreProvider.select((s) => (s.analytics, s.products)),
-    );
+    final analyticsState = ref.watch(adminAnalyticsProvider);
+    final snap = analyticsState.data;
+    final products = ref.watch(catalogProvider.select((s) => s.products));
+    final productsById = <String, ProductItem>{
+      for (final p in products) p.id: p,
+    };
 
     final years = <int>{
       DateTime.now().year,
-      _selectedYear,
-      ...?snap?.availableYears,
+      analyticsState.selectedYear,
+      ...snap.availableYears,
     }.toList()..sort((a, b) => b.compareTo(a));
 
-    final lowStockLive = products
-        .where((p) => !p.isArchived && (p.isOutOfStock || p.isLowStock))
+    final lowStockLive = <SalesRankItem>[
+      for (final item in snap.lowStockProducts)
+        () {
+          final live = productsById[item.id];
+          if (live == null) return item;
+          return SalesRankItem(
+            id: item.id,
+            slug: item.slug,
+            nameKey: live.nameKey,
+            imageUrl: live.imageUrl,
+            count: item.count,
+            revenueMinor: item.revenueMinor,
+            revenue: item.revenue,
+            quantity: live.quantity,
+            isUnlimited: live.isUnlimited,
+          );
+        }(),
+    ]
+        .where(
+          (item) =>
+              !item.isUnlimited &&
+              item.quantity <= 5 &&
+              !(productsById[item.id]?.isArchived ?? false),
+        )
         .toList(growable: false);
+
+    final isInitialLoading =
+        analyticsState.isLoading &&
+        snap.totalOrders == 0 &&
+        snap.dailyOrders.isEmpty &&
+        snap.itemSalesRanking.isEmpty &&
+        snap.lowStockProducts.isEmpty;
 
     return EvaFloatingHeaderScaffold(
       initialHeaderHeight: 118.0,
@@ -73,7 +122,8 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
             final isNarrow = constraints.maxWidth < 560;
 
             final monthDropdown = DropdownButtonFormField<int>(
-              initialValue: _selectedMonth,
+              key: ValueKey<int>(analyticsState.selectedMonth),
+              initialValue: analyticsState.selectedMonth,
               isExpanded: true,
               items: [
                 for (int m = 1; m <= 12; m++)
@@ -90,15 +140,15 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
               ],
               onChanged: (m) {
                 if (m == null) return;
-                setState(() => _selectedMonth = m);
-                ref
-                    .read(canteenStoreProvider.notifier)
-                    .requestAnalytics(month: m, year: _selectedYear);
+                unawaited(
+                  ref.read(adminAnalyticsProvider.notifier).selectMonth(m),
+                );
               },
             );
 
             final yearDropdown = DropdownButtonFormField<int>(
-              initialValue: _selectedYear,
+              key: ValueKey<int>(analyticsState.selectedYear),
+              initialValue: analyticsState.selectedYear,
               isExpanded: true,
               items: [
                 for (final y in years)
@@ -106,10 +156,9 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
               ],
               onChanged: (y) {
                 if (y == null) return;
-                setState(() => _selectedYear = y);
-                ref
-                    .read(canteenStoreProvider.notifier)
-                    .requestAnalytics(month: _selectedMonth, year: y);
+                unawaited(
+                  ref.read(adminAnalyticsProvider.notifier).selectYear(y),
+                );
               },
             );
 
@@ -117,12 +166,12 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
               tooltip: 'Refresh',
               onPressed: () {
                 HapticFeedback.lightImpact();
-                ref
-                    .read(canteenStoreProvider.notifier)
-                    .requestAnalytics(
-                      month: _selectedMonth,
-                      year: _selectedYear,
-                    );
+                unawaited(
+                  ref.read(adminAnalyticsProvider.notifier).load(
+                    month: analyticsState.selectedMonth,
+                    year: analyticsState.selectedYear,
+                  ),
+                );
               },
               icon: const Icon(Icons.refresh_rounded, size: 20),
             );
@@ -177,7 +226,7 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
           },
         ),
       ),
-      bodyBuilder: (context, topClearance, _) => snap == null
+      bodyBuilder: (context, topClearance, _) => isInitialLoading
           ? Padding(
               padding: EdgeInsets.only(top: topClearance),
               child: Center(
@@ -206,6 +255,38 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
                 28 + EvaFloatingNavBar.bottomClearance(context),
               ),
               children: [
+                    if (analyticsState.isLoading) ...[
+                      const LinearProgressIndicator(minHeight: 2),
+                      const SizedBox(height: 10),
+                    ],
+                    if (analyticsState.error != null) ...[
+                      EvaSurfaceCard(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.error_outline_rounded,
+                              color: tokens.statusClosedFg,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                analyticsState.error!,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: tokens.statusClosedFg),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => unawaited(
+                                ref.read(adminAnalyticsProvider.notifier).load(),
+                              ),
+                              child: Text(i18n.t('retry_cta')),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
                     // 1. KPI Summary Strip
                     EvaReveal(
                       index: 0,
@@ -290,40 +371,62 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
                           children: [
                             EvaStatusBadge(
                               label:
-                                  '${i18n.t('status_delivered')}: ${snap.ordersByStatus['delivered'] ?? 0}',
+                                  '${i18n.t('status_delivered')}: ${snap.ordersByStatus.delivered}',
                               background: tokens.statusDeliveredBg,
                               foreground: tokens.statusDeliveredFg,
                               icon: Icons.check_circle_rounded,
                             ),
                             EvaStatusBadge(
                               label:
-                                  '${i18n.t('status_preparing')}: ${snap.ordersByStatus['preparing'] ?? 0}',
+                                  '${i18n.t('status_preparing')}: ${snap.ordersByStatus.preparing}',
                               background: tokens.statusPreparingBg,
                               foreground: tokens.statusPreparingFg,
                               icon: Icons.soup_kitchen_rounded,
                             ),
                             EvaStatusBadge(
                               label:
-                                  '${i18n.t('status_pending')}: ${snap.ordersByStatus['pending'] ?? 0}',
+                                  '${i18n.t('status_pending')}: ${snap.ordersByStatus.pending}',
                               background: tokens.statusPendingBg,
                               foreground: tokens.statusPendingFg,
                               icon: Icons.schedule_rounded,
                             ),
-                            for (final entry
-                                in snap.revenueByPaymentMethod.entries)
+                            EvaStatusBadge(
+                              label:
+                                  '${i18n.t('status_cancelled')}: ${snap.ordersByStatus.cancelled}',
+                              background: tokens.statusClosedBg,
+                              foreground: tokens.statusClosedFg,
+                              icon: Icons.cancel_rounded,
+                            ),
+                            for (final entry in <({
+                              String label,
+                              PaymentMethodBreakdownEntry stats,
+                              IconData icon,
+                            })>[
+                              (
+                                label: 'CASH',
+                                stats: snap.revenueByPaymentMethod.cash,
+                                icon: Icons.payments_outlined,
+                              ),
+                              (
+                                label: 'CARD',
+                                stats: snap.revenueByPaymentMethod.card,
+                                icon: Icons.credit_card_rounded,
+                              ),
+                              (
+                                label: 'WALLET',
+                                stats: snap.revenueByPaymentMethod.wallet,
+                                icon: Icons.account_balance_wallet_rounded,
+                              ),
+                            ])
                               Chip(
                                 visualDensity: VisualDensity.compact,
                                 avatar: Icon(
-                                  entry.key == 'wallet'
-                                      ? Icons.account_balance_wallet_rounded
-                                      : (entry.key == 'card'
-                                            ? Icons.credit_card_rounded
-                                            : Icons.payments_outlined),
+                                  entry.icon,
                                   size: 15,
                                   color: tokens.brandPrimary,
                                 ),
                                 label: Text(
-                                  '${entry.key.toUpperCase()}: ${i18n.formatPrice(entry.value)}',
+                                  '${entry.label}: ${i18n.formatPrice(entry.stats.revenue)} (${entry.stats.count})',
                                   style: Theme.of(context).textTheme.labelMedium
                                       ?.copyWith(
                                         fontFeatures:
@@ -440,16 +543,17 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
 
   Widget _buildDailyBarChart(
     BuildContext context,
-    AnalyticsSnapshot snap,
+    AnalyticsData snap,
     EvaTranslator i18n,
     EvaTokens tokens,
   ) {
     final days = _daysInMonth(snap.selectedYear, snap.selectedMonth);
     double maxVal = 0;
     for (int d = 1; d <= days; d++) {
+      final dayKey = '$d';
       final v = _showRevenueChart
-          ? (snap.dailyRevenue[d] ?? 0)
-          : (snap.dailyOrders[d] ?? 0).toDouble();
+          ? (snap.dailyRevenue[dayKey] ?? 0)
+          : (snap.dailyOrders[dayKey] ?? 0).toDouble();
       if (v > maxVal) maxVal = v;
     }
     final ceiling = maxVal <= 0 ? 5.0 : (maxVal * 1.2).ceilToDouble();
@@ -543,8 +647,8 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
                 barRods: [
                   BarChartRodData(
                     toY: _showRevenueChart
-                        ? (snap.dailyRevenue[d] ?? 0)
-                        : (snap.dailyOrders[d] ?? 0).toDouble(),
+                        ? (snap.dailyRevenue['$d'] ?? 0)
+                        : (snap.dailyOrders['$d'] ?? 0).toDouble(),
                     width: days > 28 ? 6.0 : 7.5,
                     color: _showRevenueChart
                         ? tokens.statusDeliveredFg
@@ -565,7 +669,7 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
 
   Widget _buildSalesRankingCard(
     BuildContext context,
-    AnalyticsSnapshot snap,
+    AnalyticsData snap,
     EvaTranslator i18n,
     EvaTokens tokens,
   ) {
@@ -607,7 +711,7 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
 
   Widget _buildLowStockCard(
     BuildContext context,
-    List<ProductItem> lowStock,
+    List<SalesRankItem> lowStock,
     EvaTranslator i18n,
     EvaTokens tokens,
   ) {
@@ -670,7 +774,7 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
                         width: 42,
                         height: 42,
                         child: EvaProductImage(
-                          imageUrl: prod.image,
+                          imageUrl: prod.imageUrl,
                           borderRadius: 8,
                         ),
                       ),
@@ -686,7 +790,7 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
                               style: Theme.of(context).textTheme.titleSmall,
                             ),
                             Text(
-                              prod.isOutOfStock
+                              (!prod.isUnlimited && prod.quantity <= 0)
                                   ? i18n.t('out_of_stock')
                                   : i18n.t('low_stock_left', {
                                       'count': '${prod.quantity}',
@@ -694,7 +798,7 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
-                                color: prod.isOutOfStock
+                                color: (!prod.isUnlimited && prod.quantity <= 0)
                                     ? tokens.statusClosedFg
                                     : tokens.statusPendingFg,
                               ),
@@ -705,12 +809,7 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
                       FilledButton.tonal(
                         onPressed: () {
                           HapticFeedback.selectionClick();
-                          ref
-                              .read(canteenStoreProvider.notifier)
-                              .quickUpdateProductStockOrCategory(
-                                prod,
-                                quantity: prod.quantity + 20,
-                              );
+                          unawaited(_restockProduct(prod));
                         },
                         style: FilledButton.styleFrom(
                           minimumSize: const Size(0, 34),
@@ -826,7 +925,7 @@ class _RankingRow extends ConsumerWidget {
         SizedBox(
           width: 40,
           height: 40,
-          child: EvaProductImage(imageUrl: item.image, borderRadius: 8),
+          child: EvaProductImage(imageUrl: item.imageUrl, borderRadius: 8),
         ),
         const SizedBox(width: 10),
         Expanded(

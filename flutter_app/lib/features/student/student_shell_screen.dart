@@ -3,12 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/models/domain_models.dart';
-import '../../core/network/eva_socket_client.dart';
+import '../../core/network/eva_realtime_client.dart';
 import '../../core/notifications/notification_providers.dart';
-import '../../core/state/canteen_providers.dart';
+import '../../core/state/app_preferences_provider.dart';
+import '../../core/state/i18n_provider.dart';
+import '../../core/state/network_providers.dart';
+import '../../core/state/ui_notice_provider.dart';
 import '../../design_system/eva_theme.dart';
 import '../../design_system/widgets/eva_widgets.dart';
+import 'state/student_orders_provider.dart';
 
 class StudentShellScreen extends ConsumerWidget {
   const StudentShellScreen({super.key, required this.navigationShell});
@@ -20,23 +23,23 @@ class StudentShellScreen extends ConsumerWidget {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
     final navBehavior = ref.watch(
-      appPreferencesProvider.select((p) => p.navBarBehavior),
+      appPreferencesProvider.select((AppPreferencesState p) => p.navBarBehavior),
     );
-    final activeOrder = ref.watch(
-      canteenStoreProvider.select((s) => s.activeStudentOrder),
+    final hasLiveInFlight = ref.watch(
+      studentOrdersProvider.select(
+        (StudentOrdersState s) => s.liveOrders.isNotEmpty,
+      ),
     );
-    final hasLiveInFlight =
-        activeOrder != null && activeOrder.status != OrderStatus.delivered;
 
     ref
         .read(notificationControllerProvider.notifier)
         .setViewingOrdersTab(navigationShell.currentIndex == 1);
 
-    ref.listen(canteenStoreProvider.select((s) => s.notice), (prev, next) {
+    ref.listen<UiNotice?>(uiNoticeProvider, (UiNotice? prev, UiNotice? next) {
       if (next != null && next.id != prev?.id) {
         if (next.isCelebration) {
-          HapticFeedback.heavyImpact();
-          SystemSound.play(SystemSoundType.alert);
+          HapticFeedback.heavyImpact().ignore();
+          SystemSound.play(SystemSoundType.alert).ignore();
         }
         final targetOrderId = next.orderId;
         final showViewAction =
@@ -100,7 +103,7 @@ class StudentShellScreen extends ConsumerWidget {
                 : null,
           ),
         );
-        ref.read(canteenStoreProvider.notifier).clearNotice();
+        ref.read(uiNoticeProvider.notifier).clear();
       }
     });
 
@@ -110,8 +113,9 @@ class StudentShellScreen extends ConsumerWidget {
     );
 
     final isConnected = ref.watch(
-      canteenStoreProvider.select(
-        (s) => s.connectionPhase == SocketConnectionPhase.connected,
+      connectionPhaseProvider.select(
+        (SocketConnectionPhase phase) =>
+            phase == SocketConnectionPhase.connected,
       ),
     );
 

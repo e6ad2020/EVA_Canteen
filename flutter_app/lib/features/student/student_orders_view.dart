@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,9 +7,13 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/domain_models.dart';
-import '../../core/state/canteen_providers.dart';
+import '../../core/state/i18n_provider.dart';
 import '../../design_system/eva_theme.dart';
 import '../../design_system/widgets/eva_widgets.dart';
+import '../auth/state/auth_provider.dart';
+import '../catalog/state/catalog_provider.dart';
+import 'state/cart_provider.dart';
+import 'state/student_orders_provider.dart';
 
 class StudentOrdersView extends ConsumerWidget {
   const StudentOrdersView({super.key, this.highlightedOrderId});
@@ -18,15 +24,13 @@ class StudentOrdersView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
-    final (user, activeOrder, myOrders) = ref.watch(
-      canteenStoreProvider.select(
-        (s) => (s.currentUser, s.activeStudentOrder, s.myOrders),
-      ),
-    );
+    final user = ref.watch(authProvider.select((AuthState s) => s.user));
+    final ordersState = ref.watch(studentOrdersProvider);
+    final myOrders = ordersState.orders;
 
     final navClearance = EvaFloatingNavBar.bottomClearance(context);
 
-    if (user == null || user.role == UserRole.guest) {
+    if (user == null && myOrders.isEmpty) {
       return Center(
         child: Padding(
           padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + navClearance),
@@ -36,7 +40,7 @@ class StudentOrdersView extends ConsumerWidget {
               padding: const EdgeInsets.all(28),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: [
+                children: <Widget>[
                   Icon(
                     Icons.confirmation_number_outlined,
                     size: 52,
@@ -70,7 +74,7 @@ class StudentOrdersView extends ConsumerWidget {
       );
     }
 
-    CanteenOrder? pinnedOrder;
+    OrderModel? pinnedOrder;
     final targetId = highlightedOrderId?.trim();
     if (targetId != null && targetId.isNotEmpty) {
       for (final o in myOrders) {
@@ -80,10 +84,20 @@ class StudentOrdersView extends ConsumerWidget {
         }
       }
     }
+    OrderModel? activeOrder;
+    for (final o in myOrders) {
+      if (o.status != OrderStatus.cancelled) {
+        activeOrder = o;
+        break;
+      }
+    }
     final displayActiveOrder = pinnedOrder ?? activeOrder;
 
     final pastOrders = myOrders
-        .where((o) => displayActiveOrder == null || o.id != displayActiveOrder.id)
+        .where(
+          (OrderModel o) =>
+              displayActiveOrder == null || o.id != displayActiveOrder.id,
+        )
         .toList(growable: false);
 
     if (displayActiveOrder == null && pastOrders.isEmpty) {
@@ -175,19 +189,39 @@ class StudentOrdersView extends ConsumerWidget {
             SliverPadding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, 28 + navClearance),
               sliver: SliverList.builder(
-                itemCount: pastOrders.length,
-                itemBuilder: (context, idx) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 720),
-                      child: EvaReveal(
-                        index: (idx + 1).clamp(1, 8),
-                        child: _PastOrderHistoryCard(order: pastOrders[idx]),
+                itemCount:
+                    pastOrders.length + (ordersState.hasMore ? 1 : 0),
+                itemBuilder: (BuildContext context, int idx) {
+                  if (idx >= pastOrders.length) {
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Center(
+                        child: ordersState.isLoadingMore
+                            ? const CircularProgressIndicator()
+                            : OutlinedButton(
+                                onPressed: () => unawaited(
+                                  ref
+                                      .read(studentOrdersProvider.notifier)
+                                      .loadMore(),
+                                ),
+                                child: Text(i18n.t('load_more_cta')),
+                              ),
+                      ),
+                    );
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 720),
+                        child: EvaReveal(
+                          index: (idx + 1).clamp(1, 8),
+                          child: _PastOrderHistoryCard(order: pastOrders[idx]),
+                        ),
                       ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             )
           else
@@ -203,16 +237,61 @@ class StudentOrdersView extends ConsumerWidget {
 class _LivePickupPassCard extends ConsumerWidget {
   const _LivePickupPassCard({required this.order});
 
-  final CanteenOrder order;
+  final OrderModel order;
+
+  Future<void> _confirmAndCancel(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final i18n = ref.read(i18nProvider);
+    final reason = await showDialog<String?>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return _CancelOrderDialog(
+          title: i18n.t('cancel_order_confirm_title'),
+          body: i18n.t('cancel_order_confirm_body'),
+          reasonHint: i18n.t('cancel_order_reason_hint'),
+          dismissLabel: i18n.t('cancel_cta'),
+          confirmLabel: i18n.t('cancel_order_cta'),
+        );
+      },
+    );
+
+    if (reason == null || !context.mounted) {
+      return;
+    }
+
+    try {
+      final cancelled = await ref
+          .read(studentOrdersProvider.notifier)
+          .cancelOrder(order.id, reason: reason.isEmpty ? null : reason);
+      if (!context.mounted) {
+        return;
+      }
+      final toastMsg = cancelled.paymentMethod == PaymentMethod.wallet
+          ? i18n.t('order_cancelled_refund_toast')
+          : i18n.t('order_cancelled_toast');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(toastMsg)),
+      );
+    } catch (_) {
+      // Error already localized via uiNoticeProvider.
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
+    final user = ref.watch(authProvider.select((AuthState a) => a.user));
+    final isMutating = ref.watch(
+      studentOrdersProvider.select((StudentOrdersState s) => s.isMutating),
+    );
     final stepIndex = switch (order.status) {
       OrderStatus.pending => 0,
       OrderStatus.preparing => 1,
       OrderStatus.delivered => 2,
+      OrderStatus.cancelled => -1,
     };
 
     final isReady = order.status == OrderStatus.delivered;
@@ -228,7 +307,7 @@ class _LivePickupPassCard extends ConsumerWidget {
         clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+          children: <Widget>[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
               decoration: BoxDecoration(
@@ -238,7 +317,7 @@ class _LivePickupPassCard extends ConsumerWidget {
                 ),
               ),
               child: Row(
-                children: [
+                children: <Widget>[
                   Icon(
                     isReady
                         ? Icons.celebration_rounded
@@ -272,12 +351,12 @@ class _LivePickupPassCard extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.all(22),
             child: Column(
-              children: [
+              children: <Widget>[
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 220),
                   child: Text(
-                    order.pickupNumber,
-                    key: ValueKey(order.pickupNumber),
+                    order.orderNumber,
+                    key: ValueKey<String>(order.orderNumber),
                     style: Theme.of(context).textTheme.displayMedium?.copyWith(
                       fontSize: 48,
                       color: tokens.textPrimary,
@@ -303,7 +382,7 @@ class _LivePickupPassCard extends ConsumerWidget {
                 const SizedBox(height: 22),
                 _ThreeStageProgress(
                   currentIndex: stepIndex,
-                  labels: [
+                  labels: <String>[
                     i18n.t('status_pending'),
                     i18n.t('status_preparing'),
                     i18n.t('status_delivered'),
@@ -318,7 +397,7 @@ class _LivePickupPassCard extends ConsumerWidget {
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
+                      children: <Widget>[
                         Expanded(
                           child: Text(
                             '${item.quantity}× ${i18n.t(item.nameKey)}',
@@ -327,7 +406,7 @@ class _LivePickupPassCard extends ConsumerWidget {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          i18n.formatPrice(item.price * item.quantity),
+                          i18n.formatPrice(item.unitPrice * item.quantity),
                           style: Theme.of(context).textTheme.bodyMedium
                               ?.copyWith(
                                 fontFeatures: EvaThemeBuilder.tabularNums,
@@ -338,10 +417,10 @@ class _LivePickupPassCard extends ConsumerWidget {
                   ),
                 for (final disc in order.discountItems)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.only(bottom: 7),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
+                      children: <Widget>[
                         Expanded(
                           child: Text(
                             i18n.t(disc.nameKey),
@@ -351,7 +430,7 @@ class _LivePickupPassCard extends ConsumerWidget {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '-${i18n.formatPrice(disc.price.abs())}',
+                          '-${i18n.formatPrice(disc.unitPrice.abs())}',
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(
                                 color: tokens.statusDeliveredFg,
@@ -361,18 +440,18 @@ class _LivePickupPassCard extends ConsumerWidget {
                       ],
                     ),
                   ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Row(
-                  children: [
+                  children: <Widget>[
                     Expanded(
                       child: Text(
-                        '${i18n.t('total_label')} (${i18n.t('payment_${order.paymentMethod}')})',
+                        '${i18n.t('total_label')} (${i18n.t('payment_${order.paymentMethod.apiValue}')})',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Text(
                       i18n.formatPrice(order.totalAmount),
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
@@ -382,6 +461,25 @@ class _LivePickupPassCard extends ConsumerWidget {
                     ),
                   ],
                 ),
+                if (user != null && order.status == OrderStatus.pending) ...<Widget>[
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: isMutating
+                          ? null
+                          : () => unawaited(_confirmAndCancel(context, ref)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: tokens.statusClosedFg,
+                        side: BorderSide(
+                          color: tokens.statusClosedFg.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      icon: const Icon(Icons.cancel_outlined, size: 18),
+                      label: Text(i18n.t('cancel_order_cta')),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -486,25 +584,27 @@ class _ThreeStageProgress extends StatelessWidget {
 class _PastOrderHistoryCard extends ConsumerWidget {
   const _PastOrderHistoryCard({required this.order});
 
-  static final _dateFmt = DateFormat('dd MMM yyyy • HH:mm');
+  static final DateFormat _dateFmt = DateFormat('dd MMM yyyy • HH:mm');
 
-  final CanteenOrder order;
+  final OrderModel order;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final i18n = ref.watch(i18nProvider);
-    final formattedDate = _dateFmt.format(order.timestamp.toLocal());
+    final tokens = EvaTokens.of(context);
+    final timestamp = order.createdDateTime ?? DateTime.now();
+    final formattedDate = _dateFmt.format(timestamp.toLocal());
 
     return RepaintBoundary(
       child: EvaSurfaceCard(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+          children: <Widget>[
             Row(
-              children: [
+              children: <Widget>[
                 Text(
-                  order.pickupNumber,
+                  order.orderNumber,
                   style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     fontFeatures: EvaThemeBuilder.tabularNums,
                   ),
@@ -529,13 +629,33 @@ class _PastOrderHistoryCard extends ConsumerWidget {
             const SizedBox(height: 10),
             Text(
               order.regularItems
-                  .map((i) => '${i.quantity}× ${i18n.t(i.nameKey)}')
+                  .map((OrderItemModel i) => '${i.quantity}× ${i18n.t(i.nameKey)}')
                   .join(' • '),
               style: Theme.of(context).textTheme.bodyMedium,
             ),
+            if (order.status == OrderStatus.cancelled &&
+                order.cancelReason != null &&
+                order.cancelReason!.trim().isNotEmpty) ...<Widget>[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: tokens.statusClosedBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  order.cancelReason!.trim(),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: tokens.statusClosedFg,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
-              children: [
+              children: <Widget>[
                 Expanded(
                   child: Text(
                     i18n.formatPrice(order.totalAmount),
@@ -546,9 +666,9 @@ class _PastOrderHistoryCard extends ConsumerWidget {
                 ),
                 OutlinedButton.icon(
                   onPressed: () {
-                    HapticFeedback.lightImpact();
+                    unawaited(HapticFeedback.lightImpact());
                     final productsById = ref
-                        .read(canteenStoreProvider)
+                        .read(catalogProvider)
                         .productsById;
                     final added = ref
                         .read(cartProvider.notifier)
@@ -574,6 +694,69 @@ class _PastOrderHistoryCard extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CancelOrderDialog extends StatefulWidget {
+  const _CancelOrderDialog({
+    required this.title,
+    required this.body,
+    required this.reasonHint,
+    required this.dismissLabel,
+    required this.confirmLabel,
+  });
+
+  final String title;
+  final String body;
+  final String reasonHint;
+  final String dismissLabel;
+  final String confirmLabel;
+
+  @override
+  State<_CancelOrderDialog> createState() => _CancelOrderDialogState();
+}
+
+class _CancelOrderDialogState extends State<_CancelOrderDialog> {
+  final TextEditingController _reasonCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _reasonCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = EvaTokens.of(context);
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(widget.body),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _reasonCtrl,
+            maxLines: 2,
+            decoration: InputDecoration(hintText: widget.reasonHint),
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: Text(widget.dismissLabel),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: tokens.statusClosedFg,
+          ),
+          onPressed: () => Navigator.of(context).pop(_reasonCtrl.text.trim()),
+          child: Text(widget.confirmLabel),
+        ),
+      ],
     );
   }
 }

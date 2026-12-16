@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -7,11 +8,27 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/localization/eva_i18n.dart';
 import '../../core/models/domain_models.dart';
-import '../../core/state/canteen_providers.dart';
+import '../../core/network/api_error.dart';
+import '../../core/state/i18n_provider.dart';
+import '../../core/state/ui_notice_provider.dart';
 import '../../design_system/eva_theme.dart';
 import '../../design_system/widgets/eva_widgets.dart';
+import '../catalog/state/catalog_provider.dart';
 
 enum _StudioSection { products, categories, bundles }
+
+String _slugifyCatalogName(String raw, {required String fallbackPrefix}) {
+  final cleaned = raw
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+      .replaceAll(RegExp(r'^-+|-+$'), '');
+  final suffix = (DateTime.now().millisecondsSinceEpoch % 100000).toString();
+  if (cleaned.isEmpty) {
+    return '$fallbackPrefix-$suffix';
+  }
+  final base = cleaned.length > 50 ? cleaned.substring(0, 50) : cleaned;
+  return '$base-$suffix';
+}
 
 class AdminCatalogStudioView extends ConsumerStatefulWidget {
   const AdminCatalogStudioView({super.key});
@@ -24,7 +41,8 @@ class AdminCatalogStudioView extends ConsumerStatefulWidget {
 class _AdminCatalogStudioViewState
     extends ConsumerState<AdminCatalogStudioView> {
   _StudioSection _section = _StudioSection.products;
-  String? _selectedCategoryKey; // null = All active, 'archive' = Archive shelf
+  String? _selectedCategoryId;
+  bool _viewingArchive = false;
   String _searchQuery = '';
   final _searchCtrl = TextEditingController();
   final _productsScrollCtrl = ScrollController();
@@ -36,17 +54,34 @@ class _AdminCatalogStudioViewState
     super.dispose();
   }
 
+  Future<void> _runWithFeedback(
+    Future<void> Function() action, {
+    String? successMessage,
+  }) async {
+    final i18n = ref.read(i18nProvider);
+    try {
+      await action();
+      if (successMessage != null && mounted) {
+        ref.read(uiNoticeProvider.notifier).show(successMessage);
+      }
+    } catch (error) {
+      if (mounted) {
+        ref.read(uiNoticeProvider.notifier).show(
+          localizeApiError(error, i18n),
+          isError: true,
+        );
+      }
+    }
+  }
+
   void _reorderProductInCategory({
-    required CanteenStoreState store,
-    required String categoryKey,
+    required CatalogState catalog,
+    required String? categoryId,
     required String draggedProductId,
     required int newIndexInCategory,
   }) {
-    if (categoryKey == 'archive') return;
-    final ordered = store.orderedProductsForCategory(
-      categoryKey,
-      includeArchived: false,
-    );
+    if (categoryId == null || categoryId.isEmpty) return;
+    final ordered = catalog.productsForCategory(categoryId);
     final ids = ordered.map((p) => p.id).toList();
     final oldIndex = ids.indexOf(draggedProductId);
     if (oldIndex == -1) return;
@@ -56,14 +91,14 @@ class _AdminCatalogStudioViewState
     final moved = ids.removeAt(oldIndex);
     ids.insert(clampedNew, moved);
 
-    final updatedCategories = [
-      for (final cat in store.categories)
-        if (cat.key == categoryKey) cat.copyWith(productIds: ids) else cat,
-    ];
     HapticFeedback.selectionClick();
-    ref
-        .read(canteenStoreProvider.notifier)
-        .reorderCategories(updatedCategories);
+    unawaited(
+      _runWithFeedback(
+        () => ref
+            .read(catalogProvider.notifier)
+            .reorderProductsInCategory(categoryId, ids),
+      ),
+    );
   }
 
   void _handleDragAutoScroll(
@@ -106,12 +141,16 @@ class _AdminCatalogStudioViewState
   Widget build(BuildContext context) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
-    ref.watch(
-      canteenStoreProvider.select(
-        (s) => (s.products, s.categories, s.bundles, s.adminBundles),
-      ),
-    );
-    final store = ref.read(canteenStoreProvider);
+    final catalog = ref.watch(catalogProvider);
+    final activeCategories = catalog.activeCategories;
+    final effectiveCategoryId =
+        (!_viewingArchive &&
+            _selectedCategoryId != null &&
+            activeCategories.any((c) => c.id == _selectedCategoryId))
+        ? _selectedCategoryId
+        : null;
+    final defaultCategoryId =
+        effectiveCategoryId ?? (activeCategories.firstOrNull?.id ?? '');
     final showSegmentIcons = MediaQuery.sizeOf(context).width >= 400;
 
     return EvaFloatingHeaderScaffold(
@@ -143,15 +182,12 @@ class _AdminCatalogStudioViewState
                           minimumSize: const Size(0, 38),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                         ),
-                        onPressed: () => _openProductEditor(
-                          context,
-                          existing: null,
-                          defaultCategoryKey:
-                              (_selectedCategoryKey != null &&
-                                  _selectedCategoryKey != 'archive')
-                              ? _selectedCategoryKey!
-                              : (store.studentCategories.firstOrNull?.key ??
-                                    'sandwiches'),
+                        onPressed: () => unawaited(
+                          _openProductEditor(
+                            context,
+                            existing: null,
+                            defaultCategoryId: defaultCategoryId,
+                          ),
                         ),
                         icon: const Icon(Icons.add_rounded, size: 18),
                         label: Text(i18n.t('new_product_cta')),
@@ -162,8 +198,9 @@ class _AdminCatalogStudioViewState
                           minimumSize: const Size(0, 38),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                         ),
-                        onPressed: () =>
-                            _openCategoryDialog(context, existing: null),
+                        onPressed: () => unawaited(
+                          _openCategoryDialog(context, existing: null),
+                        ),
                         icon: const Icon(Icons.add_rounded, size: 18),
                         label: Text(i18n.t('new_category_cta')),
                       )
@@ -173,8 +210,9 @@ class _AdminCatalogStudioViewState
                           minimumSize: const Size(0, 38),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                         ),
-                        onPressed: () =>
-                            _openBundleEditor(context, existing: null),
+                        onPressed: () => unawaited(
+                          _openBundleEditor(context, existing: null),
+                        ),
                         icon: const Icon(Icons.add_rounded, size: 18),
                         label: Text(i18n.t('new_bundle_cta')),
                       ),
@@ -246,21 +284,22 @@ class _AdminCatalogStudioViewState
           child: switch (_section) {
             _StudioSection.products => _buildProductsSection(
               context,
-              store,
+              catalog,
               i18n,
               tokens,
               topClearance,
+              effectiveCategoryId,
             ),
             _StudioSection.categories => _buildCategoriesSection(
               context,
-              store,
+              catalog,
               i18n,
               tokens,
               topClearance,
             ),
             _StudioSection.bundles => _buildBundlesSection(
               context,
-              store,
+              catalog,
               i18n,
               tokens,
               topClearance,
@@ -276,18 +315,16 @@ class _AdminCatalogStudioViewState
   // ===========================================================================
   Widget _buildProductsSection(
     BuildContext context,
-    CanteenStoreState store,
+    CatalogState catalog,
     EvaTranslator i18n,
     EvaTokens tokens,
     double topClearance,
+    String? selectedCategoryId,
   ) {
-    final archivedCount = store.products.where((p) => p.isArchived).length;
-    final baseList = _selectedCategoryKey == null
-        ? store.orderedProductsForCategory(null, includeArchived: false)
-        : store.orderedProductsForCategory(
-            _selectedCategoryKey,
-            includeArchived: true,
-          );
+    final archivedCount = catalog.archivedProducts.length;
+    final baseList = _viewingArchive
+        ? catalog.archivedProducts
+        : catalog.orderedProductsForCategory(selectedCategoryId);
 
     final filtered = baseList.where((p) {
       if (_searchQuery.trim().isEmpty) return true;
@@ -297,27 +334,21 @@ class _AdminCatalogStudioViewState
 
     // Precompute 0-based rank index & category size for every active product
     final rankIndexByProductId = <String, int>{};
-    final categoryCountByKey = <String, int>{};
-    final categoryNameKeyByKey = <String, String>{};
-    for (final cat in store.studentCategories) {
-      categoryNameKeyByKey[cat.key] = cat.nameKey;
-      final catOrdered = store.orderedProductsForCategory(
-        cat.key,
-        includeArchived: false,
-      );
-      categoryCountByKey[cat.key] = catOrdered.length;
+    final categoryCountById = <String, int>{};
+    final categoryNameKeyById = <String, String>{};
+    for (final cat in catalog.activeCategories) {
+      categoryNameKeyById[cat.id] = cat.nameKey;
+      final catOrdered = catalog.productsForCategory(cat.id);
+      categoryCountById[cat.id] = catOrdered.length;
       for (int i = 0; i < catOrdered.length; i++) {
         rankIndexByProductId[catOrdered[i].id] = i;
       }
     }
 
     final isRankingActive =
-        _selectedCategoryKey != 'archive' &&
-        _searchQuery.trim().isEmpty &&
-        filtered.length > 1;
+        !_viewingArchive && _searchQuery.trim().isEmpty && filtered.length > 1;
     final navClearance = EvaFloatingNavBar.bottomClearance(context);
-    final restoreCatKey =
-        store.studentCategories.firstOrNull?.key ?? 'sandwiches';
+    final restoreCatId = catalog.activeCategories.firstOrNull?.id ?? '';
 
     return Builder(
       builder: (scrollAreaContext) => CustomScrollView(
@@ -362,37 +393,44 @@ class _AdminCatalogStudioViewState
                         child: Row(
                           children: [
                             ChoiceChip(
-                              selected: _selectedCategoryKey == null,
+                              selected:
+                                  !_viewingArchive && selectedCategoryId == null,
                               label: Text(i18n.t('all_categories')),
-                              onSelected: (_) =>
-                                  setState(() => _selectedCategoryKey = null),
+                              onSelected: (_) => setState(() {
+                                _viewingArchive = false;
+                                _selectedCategoryId = null;
+                              }),
                             ),
                             const SizedBox(width: 8),
-                            for (final cat in store.studentCategories) ...[
+                            for (final cat in catalog.activeCategories) ...[
                               ChoiceChip(
-                                selected: _selectedCategoryKey == cat.key,
+                                selected:
+                                    !_viewingArchive &&
+                                    selectedCategoryId == cat.id,
                                 label: Text(i18n.t(cat.nameKey)),
-                                onSelected: (_) => setState(
-                                  () => _selectedCategoryKey = cat.key,
-                                ),
+                                onSelected: (_) => setState(() {
+                                  _viewingArchive = false;
+                                  _selectedCategoryId = cat.id;
+                                }),
                               ),
                               const SizedBox(width: 8),
                             ],
                             ChoiceChip(
-                              selected: _selectedCategoryKey == 'archive',
+                              selected: _viewingArchive,
                               avatar: Icon(
                                 Icons.archive_outlined,
                                 size: 16,
-                                color: _selectedCategoryKey == 'archive'
+                                color: _viewingArchive
                                     ? tokens.brandPrimary
                                     : tokens.textSecondary,
                               ),
                               label: Text(
                                 '${i18n.t('archive_shelf_label')} ($archivedCount)',
                               ),
-                              onSelected: (_) => setState(
-                                () => _selectedCategoryKey = 'archive',
-                              ),
+                              onSelected: (_) => setState(() {
+                                _viewingArchive = true;
+                                _selectedCategoryId = null;
+                              }),
                             ),
                           ],
                         ),
@@ -477,12 +515,13 @@ class _AdminCatalogStudioViewState
                     ),
                     delegate: SliverChildBuilderDelegate((context, idx) {
                       final prod = filtered[idx];
+                      final catId = prod.categoryId ?? '';
                       final rankIdx = rankIndexByProductId[prod.id] ?? 0;
-                      final catCount =
-                          categoryCountByKey[prod.categoryKey] ?? 1;
-                      final catNameKey = categoryNameKeyByKey[prod.categoryKey];
+                      final catCount = categoryCountById[catId] ?? 1;
+                      final catNameKey = categoryNameKeyById[catId];
                       final canRankItem =
                           !prod.isArchived &&
+                          catId.isNotEmpty &&
                           _searchQuery.trim().isEmpty &&
                           catCount > 1;
 
@@ -491,31 +530,37 @@ class _AdminCatalogStudioViewState
                           key: ValueKey('admin_prod_card_${prod.id}'),
                           product: prod,
                           isCompactGrid: cols <= 2,
-                          showCategoryLabel: _selectedCategoryKey == null,
+                          showCategoryLabel:
+                              !_viewingArchive && selectedCategoryId == null,
                           categoryLabel: catNameKey != null
                               ? i18n.t(catNameKey)
-                              : prod.categoryKey,
+                              : (prod.categorySlug ?? ''),
                           rankNumber: prod.isArchived ? null : (rankIdx + 1),
                           canRank: canRankItem,
                           isDropHighlighted: isDropTarget,
-                          defaultRestoreCategoryKey: restoreCatKey,
-                          onEdit: () => _openProductEditor(
-                            context,
-                            existing: prod,
-                            defaultCategoryKey: prod.categoryKey,
+                          defaultRestoreCategoryId: restoreCatId,
+                          onEdit: () => unawaited(
+                            _openProductEditor(
+                              context,
+                              existing: prod,
+                              defaultCategoryId: catId.isNotEmpty
+                                  ? catId
+                                  : restoreCatId,
+                            ),
                           ),
                           onMoveRankEarlier: canRankItem && rankIdx > 0
                               ? () => _reorderProductInCategory(
-                                  store: store,
-                                  categoryKey: prod.categoryKey,
+                                  catalog: catalog,
+                                  categoryId: prod.categoryId,
                                   draggedProductId: prod.id,
                                   newIndexInCategory: rankIdx - 1,
                                 )
                               : null,
-                          onMoveRankLater: canRankItem && rankIdx < catCount - 1
+                          onMoveRankLater:
+                              canRankItem && rankIdx < catCount - 1
                               ? () => _reorderProductInCategory(
-                                  store: store,
-                                  categoryKey: prod.categoryKey,
+                                  catalog: catalog,
+                                  categoryId: prod.categoryId,
                                   draggedProductId: prod.id,
                                   newIndexInCategory: rankIdx + 1,
                                 )
@@ -532,13 +577,14 @@ class _AdminCatalogStudioViewState
                         onWillAcceptWithDetails: (details) {
                           final dragged = details.data;
                           return dragged.id != prod.id &&
-                              dragged.categoryKey == prod.categoryKey &&
+                              dragged.categoryId != null &&
+                              dragged.categoryId == prod.categoryId &&
                               !prod.isArchived;
                         },
                         onAcceptWithDetails: (details) {
                           _reorderProductInCategory(
-                            store: store,
-                            categoryKey: prod.categoryKey,
+                            catalog: catalog,
+                            categoryId: prod.categoryId,
                             draggedProductId: details.data.id,
                             newIndexInCategory: rankIdx,
                           );
@@ -598,12 +644,12 @@ class _AdminCatalogStudioViewState
   // ===========================================================================
   Widget _buildCategoriesSection(
     BuildContext context,
-    CanteenStoreState store,
+    CatalogState catalog,
     EvaTranslator i18n,
     EvaTokens tokens,
     double topClearance,
   ) {
-    final activeCats = store.studentCategories;
+    final activeCats = catalog.activeCategories;
 
     return ReorderableListView.builder(
       padding: EdgeInsets.fromLTRB(
@@ -627,23 +673,27 @@ class _AdminCatalogStudioViewState
         final list = List<CategoryItem>.from(activeCats);
         final moved = list.removeAt(oldIndex);
         list.insert(newIndex, moved);
-        final archives = store.categories.where((c) => c.isArchive).toList();
+        final archives = catalog.categories.where((c) => c.isArchive).toList();
         HapticFeedback.selectionClick();
-        ref.read(canteenStoreProvider.notifier).reorderCategories([
-          ...list,
-          ...archives,
-        ]);
+        unawaited(
+          _runWithFeedback(
+            () => ref.read(catalogProvider.notifier).reorderCategories(<String>[
+              ...list.map((c) => c.id),
+              ...archives.map((c) => c.id),
+            ]),
+          ),
+        );
       },
       itemBuilder: (context, idx) {
         final cat = activeCats[idx];
-        final prodCount = store.products
-            .where((p) => p.categoryKey == cat.key)
+        final prodCount = catalog.products
+            .where((p) => p.categoryId == cat.id)
             .length;
         final enName = i18n.rawForLang(cat.nameKey, 'en');
         final arName = i18n.rawForLang(cat.nameKey, 'ar');
 
         return Padding(
-          key: ValueKey('cat_row_${cat.key}'),
+          key: ValueKey('cat_row_${cat.id}'),
           padding: const EdgeInsets.only(bottom: 10),
           child: EvaSurfaceCard(
             child: ListTile(
@@ -675,7 +725,7 @@ class _AdminCatalogStudioViewState
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               subtitle: Text(
-                'Key: ${cat.key}  •  $prodCount items',
+                '${cat.slug}  •  $prodCount items',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall,
@@ -686,23 +736,28 @@ class _AdminCatalogStudioViewState
                   IconButton(
                     tooltip: i18n.t('edit_button'),
                     visualDensity: VisualDensity.compact,
-                    onPressed: () =>
-                        _openCategoryDialog(context, existing: cat),
+                    onPressed: () => unawaited(
+                      _openCategoryDialog(context, existing: cat),
+                    ),
                     icon: const Icon(Icons.edit_outlined),
                   ),
                   Tooltip(
                     message: prodCount > 0
                         ? (i18n.isRtl
                               ? 'انقل الأصناف للأرشيف أولاً قبل حذف الفئة'
-                              : 'Move or archive $prodCount items before deleting')
+                              : 'Move or delete $prodCount items before deleting')
                         : i18n.t('delete_cta'),
                     child: IconButton(
                       visualDensity: VisualDensity.compact,
                       onPressed: prodCount > 0
                           ? null
-                          : () => ref
-                                .read(canteenStoreProvider.notifier)
-                                .deleteCategory(cat.key),
+                          : () => unawaited(
+                              _runWithFeedback(
+                                () => ref
+                                    .read(catalogProvider.notifier)
+                                    .deleteCategory(cat.id),
+                              ),
+                            ),
                       icon: Icon(
                         Icons.delete_outline_rounded,
                         color: prodCount > 0
@@ -725,15 +780,13 @@ class _AdminCatalogStudioViewState
   // ===========================================================================
   Widget _buildBundlesSection(
     BuildContext context,
-    CanteenStoreState store,
+    CatalogState catalog,
     EvaTranslator i18n,
     EvaTokens tokens,
     double topClearance,
   ) {
-    final allBundles = store.adminBundles.isNotEmpty
-        ? store.adminBundles
-        : store.bundles;
-    final productsMap = store.productsById;
+    final allBundles = catalog.bundles;
+    final productsMap = catalog.productsById;
 
     if (allBundles.isEmpty) {
       return Padding(
@@ -764,9 +817,10 @@ class _AdminCatalogStudioViewState
         final bundle = allBundles[idx];
         final enTitle = i18n.rawForLang(bundle.nameKey, 'en');
         final arTitle = i18n.rawForLang(bundle.nameKey, 'ar');
-        final originalSum = bundle.itemIds.fold<double>(
+        final originalSum = bundle.items.fold<double>(
           0,
-          (sum, id) => sum + (productsMap[id]?.price ?? 0),
+          (sum, req) =>
+              sum + ((productsMap[req.productId]?.price ?? 0) * req.requiredQuantity),
         );
         final finalPrice = bundle.isSuggestion
             ? originalSum
@@ -792,8 +846,7 @@ class _AdminCatalogStudioViewState
                               label: bundle.isSuggestion
                                   ? i18n.t('meal_ideas_badge')
                                   : i18n.t('discount_badge', {
-                                      'percent': bundle.discountPercent
-                                          .toStringAsFixed(0),
+                                      'percent': '${bundle.discountPercent}',
                                     }),
                               background: bundle.isSuggestion
                                   ? tokens.brandSoftBg
@@ -809,40 +862,33 @@ class _AdminCatalogStudioViewState
                         ),
                         const SizedBox(width: 8),
                         Switch(
-                          value: bundle.active,
-                          onChanged: (val) {
-                            ref.read(canteenStoreProvider.notifier).saveBundle(
-                              bundle: bundle.copyWith(active: val),
-                              nameEn: enTitle.isNotEmpty
-                                  ? enTitle
-                                  : i18n.t(bundle.nameKey),
-                              nameAr: arTitle.isNotEmpty
-                                  ? arTitle
-                                  : i18n.t(bundle.nameKey),
-                              descEn: i18n.rawForLang(
-                                bundle.descriptionKey,
-                                'en',
-                              ),
-                              descAr: i18n.rawForLang(
-                                bundle.descriptionKey,
-                                'ar',
-                              ),
-                            );
-                          },
+                          value: bundle.isActive,
+                          onChanged: (val) => unawaited(
+                            _runWithFeedback(
+                              () => ref
+                                  .read(catalogProvider.notifier)
+                                  .updateBundle(id: bundle.id, isActive: val),
+                            ),
+                          ),
                         ),
                         IconButton(
                           tooltip: i18n.t('edit_button'),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () =>
-                              _openBundleEditor(context, existing: bundle),
+                          onPressed: () => unawaited(
+                            _openBundleEditor(context, existing: bundle),
+                          ),
                           icon: const Icon(Icons.edit_outlined),
                         ),
                         IconButton(
                           tooltip: i18n.t('delete_cta'),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => ref
-                              .read(canteenStoreProvider.notifier)
-                              .deleteBundle(bundle.id),
+                          onPressed: () => unawaited(
+                            _runWithFeedback(
+                              () => ref
+                                  .read(catalogProvider.notifier)
+                                  .deleteBundle(bundle.id),
+                            ),
+                          ),
                           icon: Icon(
                             Icons.delete_outline_rounded,
                             color: tokens.statusClosedFg,
@@ -867,13 +913,12 @@ class _AdminCatalogStudioViewState
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        for (final id in bundle.itemIds)
+                        for (final req in bundle.items)
                           Chip(
                             visualDensity: VisualDensity.compact,
                             label: Text(
-                              productsMap[id] != null
-                                  ? i18n.t(productsMap[id]!.nameKey)
-                                  : id,
+                              '${req.requiredQuantity > 1 ? '${req.requiredQuantity}x ' : ''}'
+                              '${productsMap[req.productId] != null ? i18n.t(productsMap[req.productId]!.nameKey) : req.productSlug}',
                             ),
                           ),
                       ],
@@ -920,80 +965,129 @@ class _AdminCatalogStudioViewState
     required CategoryItem? existing,
   }) async {
     final i18n = ref.read(i18nProvider);
+    final tokens = EvaTokens.of(context);
     final enCtrl = TextEditingController(
       text: existing != null ? i18n.rawForLang(existing.nameKey, 'en') : '',
     );
     final arCtrl = TextEditingController(
       text: existing != null ? i18n.rawForLang(existing.nameKey, 'ar') : '',
     );
+    bool isSaving = false;
+    String? dialogError;
 
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          existing == null ? i18n.t('new_category_cta') : i18n.t('edit_button'),
-        ),
-        content: SizedBox(
-          width: 400,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: enCtrl,
-                textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(
-                  labelText: 'Category Name (English)',
-                  hintText: 'e.g. Fresh Pastries',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(
+            existing == null
+                ? i18n.t('new_category_cta')
+                : i18n.t('edit_button'),
+          ),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: enCtrl,
+                  enabled: !isSaving,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'Category Name (English)',
+                    hintText: 'e.g. Fresh Pastries',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: arCtrl,
-                textDirection: TextDirection.rtl,
-                decoration: const InputDecoration(
-                  labelText: 'اسم الفئة (بالعربية)',
-                  hintText: 'مثال: المخبوزات الطازجة',
+                const SizedBox(height: 12),
+                TextField(
+                  controller: arCtrl,
+                  enabled: !isSaving,
+                  textDirection: TextDirection.rtl,
+                  decoration: const InputDecoration(
+                    labelText: 'اسم الفئة (بالعربية)',
+                    hintText: 'مثال: المخبوزات الطازجة',
+                  ),
                 ),
-              ),
-            ],
+                if (dialogError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    dialogError!,
+                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: tokens.statusClosedFg,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: isSaving ? null : () => Navigator.of(ctx).pop(),
+              child: Text(i18n.t('cancel_cta')),
+            ),
+            FilledButton(
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      final en = enCtrl.text.trim();
+                      final ar = arCtrl.text.trim();
+                      if (en.isEmpty && ar.isEmpty) {
+                        setDialogState(() {
+                          dialogError = i18n.isRtl
+                              ? 'يرجى إدخال اسم الفئة.'
+                              : 'Please enter a category name.';
+                        });
+                        return;
+                      }
+                      final resolvedEn = en.isEmpty ? ar : en;
+                      final resolvedAr = ar.isEmpty ? en : ar;
+
+                      setDialogState(() {
+                        isSaving = true;
+                        dialogError = null;
+                      });
+                      try {
+                        final notifier = ref.read(catalogProvider.notifier);
+                        if (existing == null) {
+                          final slug = _slugifyCatalogName(
+                            resolvedEn,
+                            fallbackPrefix: 'cat',
+                          );
+                          await notifier.createCategory(
+                            slug: slug,
+                            nameKey: 'category_${slug.replaceAll('-', '_')}',
+                            nameEn: resolvedEn,
+                            nameAr: resolvedAr,
+                          );
+                        } else {
+                          await notifier.updateCategory(
+                            id: existing.id,
+                            nameEn: resolvedEn,
+                            nameAr: resolvedAr,
+                          );
+                        }
+                        if (ctx.mounted) {
+                          Navigator.of(ctx).pop();
+                        }
+                      } catch (error) {
+                        if (ctx.mounted) {
+                          setDialogState(() {
+                            isSaving = false;
+                            dialogError = localizeApiError(error, i18n);
+                          });
+                        }
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(i18n.t('save_cta')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(i18n.t('cancel_cta')),
-          ),
-          FilledButton(
-            onPressed: () {
-              final en = enCtrl.text.trim();
-              final ar = arCtrl.text.trim();
-              if (en.isEmpty && ar.isEmpty) return;
-              final resolvedEn = en.isEmpty ? ar : en;
-              final resolvedAr = ar.isEmpty ? en : ar;
-
-              final slug = resolvedEn
-                  .toLowerCase()
-                  .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
-                  .replaceAll(RegExp(r'^_+|_+$'), '');
-              final key =
-                  existing?.key ??
-                  (slug.isNotEmpty
-                      ? '${slug}_${DateTime.now().millisecondsSinceEpoch % 1000}'
-                      : 'cat_${DateTime.now().millisecondsSinceEpoch}');
-              final nameKey = existing?.nameKey ?? 'category_$key';
-
-              ref.read(canteenStoreProvider.notifier).saveCategory(
-                isNew: existing == null,
-                key: key,
-                nameKey: nameKey,
-                nameEn: resolvedEn,
-                nameAr: resolvedAr,
-              );
-              Navigator.of(ctx).pop();
-            },
-            child: Text(i18n.t('save_cta')),
-          ),
-        ],
       ),
     );
   }
@@ -1001,7 +1095,7 @@ class _AdminCatalogStudioViewState
   Future<void> _openProductEditor(
     BuildContext context, {
     required ProductItem? existing,
-    required String defaultCategoryKey,
+    required String defaultCategoryId,
   }) async {
     await showModalBottomSheet<void>(
       context: context,
@@ -1010,14 +1104,14 @@ class _AdminCatalogStudioViewState
       useSafeArea: true,
       builder: (_) => _ProductEditorSheet(
         existing: existing,
-        defaultCategoryKey: defaultCategoryKey,
+        defaultCategoryId: defaultCategoryId,
       ),
     );
   }
 
   Future<void> _openBundleEditor(
     BuildContext context, {
-    required BundleOffer? existing,
+    required BundleItem? existing,
   }) async {
     await showModalBottomSheet<void>(
       context: context,
@@ -1033,7 +1127,7 @@ class _AdminProductStudioCard extends ConsumerWidget {
   const _AdminProductStudioCard({
     super.key,
     required this.product,
-    required this.defaultRestoreCategoryKey,
+    required this.defaultRestoreCategoryId,
     required this.onEdit,
     this.isCompactGrid = false,
     this.showCategoryLabel = false,
@@ -1046,7 +1140,7 @@ class _AdminProductStudioCard extends ConsumerWidget {
   });
 
   final ProductItem product;
-  final String defaultRestoreCategoryKey;
+  final String defaultRestoreCategoryId;
   final VoidCallback onEdit;
   final bool isCompactGrid;
   final bool showCategoryLabel;
@@ -1056,6 +1150,21 @@ class _AdminProductStudioCard extends ConsumerWidget {
   final bool isDropHighlighted;
   final VoidCallback? onMoveRankEarlier;
   final VoidCallback? onMoveRankLater;
+
+  Future<void> _runMutation(
+    WidgetRef ref,
+    Future<void> Function() action,
+  ) async {
+    final i18n = ref.read(i18nProvider);
+    try {
+      await action();
+    } catch (error) {
+      ref.read(uiNoticeProvider.notifier).show(
+        localizeApiError(error, i18n),
+        isError: true,
+      );
+    }
+  }
 
   Future<void> _promptCustomStock(
     BuildContext context,
@@ -1095,17 +1204,23 @@ class _AdminProductStudioCard extends ConsumerWidget {
       ),
     );
     if (res != null) {
-      ref
-          .read(canteenStoreProvider.notifier)
-          .quickUpdateProductStockOrCategory(product, quantity: res);
+      await _runMutation(
+        ref,
+        () => ref.read(catalogProvider.notifier).updateProduct(
+          id: product.id,
+          isUnlimited: false,
+          quantity: res,
+        ),
+      );
     }
   }
 
   Future<void> _confirmDelete(
     BuildContext context,
+    WidgetRef ref,
     EvaTranslator i18n,
     EvaTokens tokens,
-    CanteenStoreNotifier notifier,
+    CatalogNotifier notifier,
   ) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -1128,7 +1243,7 @@ class _AdminProductStudioCard extends ConsumerWidget {
       ),
     );
     if (ok == true) {
-      notifier.deleteProduct(product.id);
+      await _runMutation(ref, () => notifier.deleteProduct(product.id));
     }
   }
 
@@ -1136,7 +1251,7 @@ class _AdminProductStudioCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
-    final notifier = ref.read(canteenStoreProvider.notifier);
+    final notifier = ref.read(catalogProvider.notifier);
 
     final enName = i18n.rawForLang(product.nameKey, 'en');
     final arName = i18n.rawForLang(product.nameKey, 'ar');
@@ -1185,7 +1300,7 @@ class _AdminProductStudioCard extends ConsumerWidget {
                                 height: isCompactGrid ? 104 : 118,
                                 width: double.infinity,
                                 child: EvaProductImage(
-                                  imageUrl: product.image,
+                                  imageUrl: product.imageUrl,
                                   borderRadius: 13,
                                 ),
                               ),
@@ -1407,11 +1522,24 @@ class _AdminProductStudioCard extends ConsumerWidget {
                           color: tokens.textSecondary,
                           onTap: () {
                             HapticFeedback.selectionClick();
-                            notifier.quickUpdateProductStockOrCategory(
-                              product,
-                              categoryKey: product.isArchived
-                                  ? defaultRestoreCategoryKey
-                                  : 'archive',
+                            final targetArchived = !product.isArchived;
+                            final restoreCat =
+                                (product.categoryId?.isNotEmpty ?? false)
+                                ? product.categoryId
+                                : (defaultRestoreCategoryId.isNotEmpty
+                                      ? defaultRestoreCategoryId
+                                      : null);
+                            unawaited(
+                              _runMutation(
+                                ref,
+                                () => notifier.updateProduct(
+                                  id: product.id,
+                                  isArchived: targetArchived,
+                                  categoryId: targetArchived
+                                      ? null
+                                      : restoreCat,
+                                ),
+                              ),
                             );
                           },
                         ),
@@ -1419,8 +1547,9 @@ class _AdminProductStudioCard extends ConsumerWidget {
                           icon: Icons.delete_outline_rounded,
                           tooltip: i18n.t('delete_cta'),
                           color: tokens.statusClosedFg,
-                          onTap: () =>
-                              _confirmDelete(context, i18n, tokens, notifier),
+                          onTap: () => unawaited(
+                            _confirmDelete(context, ref, i18n, tokens, notifier),
+                          ),
                         ),
                       ],
                     ),
@@ -1451,9 +1580,15 @@ class _AdminProductStudioCard extends ConsumerWidget {
                     inactiveFg: tokens.textSecondary,
                     onTap: () {
                       HapticFeedback.selectionClick();
-                      notifier.quickUpdateProductStockOrCategory(
-                        product,
-                        quantity: 0,
+                      unawaited(
+                        _runMutation(
+                          ref,
+                          () => notifier.updateProduct(
+                            id: product.id,
+                            isUnlimited: false,
+                            quantity: 0,
+                          ),
+                        ),
                       );
                     },
                   ),
@@ -1467,7 +1602,9 @@ class _AdminProductStudioCard extends ConsumerWidget {
                     activeBg: tokens.brandSoftBg,
                     activeFg: tokens.brandPrimary,
                     inactiveFg: tokens.textSecondary,
-                    onTap: () => _promptCustomStock(context, ref, i18n),
+                    onTap: () => unawaited(
+                      _promptCustomStock(context, ref, i18n),
+                    ),
                   ),
                 ),
                 Expanded(
@@ -1479,9 +1616,15 @@ class _AdminProductStudioCard extends ConsumerWidget {
                     inactiveFg: tokens.textSecondary,
                     onTap: () {
                       HapticFeedback.selectionClick();
-                      notifier.quickUpdateProductStockOrCategory(
-                        product,
-                        quantity: 999,
+                      unawaited(
+                        _runMutation(
+                          ref,
+                          () => notifier.updateProduct(
+                            id: product.id,
+                            isUnlimited: true,
+                            quantity: 0,
+                          ),
+                        ),
                       );
                     },
                   ),
@@ -1629,11 +1772,11 @@ class _StockPillSegment extends StatelessWidget {
 class _ProductEditorSheet extends ConsumerStatefulWidget {
   const _ProductEditorSheet({
     required this.existing,
-    required this.defaultCategoryKey,
+    required this.defaultCategoryId,
   });
 
   final ProductItem? existing;
-  final String defaultCategoryKey;
+  final String defaultCategoryId;
 
   @override
   ConsumerState<_ProductEditorSheet> createState() =>
@@ -1649,9 +1792,11 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
   late final TextEditingController _qtyCtrl;
   late final TextEditingController _imgCtrl;
 
-  late String _categoryKey;
+  late String _categoryId;
   late bool _isUnlimited;
+  late bool _isArchived;
   bool _uploading = false;
+  bool _saving = false;
   String? _error;
 
   @override
@@ -1672,14 +1817,17 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
       text: p != null ? i18n.rawForLang(p.descriptionKey, 'ar') : '',
     );
     _priceCtrl = TextEditingController(
-      text: p != null ? p.price.toStringAsFixed(0) : '25',
+      text: p != null
+          ? p.price.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')
+          : '25',
     );
     _isUnlimited = p == null ? false : p.isUnlimited;
+    _isArchived = p == null ? false : p.isArchived;
     _qtyCtrl = TextEditingController(
       text: p != null && !p.isUnlimited ? '${p.quantity}' : '30',
     );
-    _imgCtrl = TextEditingController(text: p?.image ?? '');
-    _categoryKey = p?.categoryKey ?? widget.defaultCategoryKey;
+    _imgCtrl = TextEditingController(text: p?.imageUrl ?? '');
+    _categoryId = p?.categoryId ?? widget.defaultCategoryId;
   }
 
   @override
@@ -1710,79 +1858,132 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
       });
       final bytes = await file.readAsBytes();
       final mime = file.mimeType ?? 'image/jpeg';
-      final uploadedUrl = await ref
-          .read(canteenStoreProvider.notifier)
-          .uploadProductPhoto(bytes: bytes, mimeType: mime);
+      final filename = file.name.isNotEmpty ? file.name : 'product.jpg';
+      final uploaded = await ref
+          .read(catalogProvider.notifier)
+          .uploadProductImage(
+            bytes: bytes,
+            filename: filename,
+            mimeType: mime,
+          );
 
       if (!mounted) return;
       setState(() {
         _uploading = false;
-        if (uploadedUrl != null) {
-          _imgCtrl.text = uploadedUrl;
-        } else {
-          _error = 'Photo upload failed. Check connection or paste URL.';
-        }
+        _imgCtrl.text = uploaded.url;
       });
     } catch (e) {
       if (!mounted) return;
+      final i18n = ref.read(i18nProvider);
       setState(() {
         _uploading = false;
-        _error = 'Could not pick image: $e';
+        _error = e is ApiException
+            ? localizeApiError(e, i18n)
+            : 'Could not upload image: $e';
       });
     }
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
+    final i18n = ref.read(i18nProvider);
     final en = _nameEnCtrl.text.trim();
     final ar = _nameArCtrl.text.trim();
     final price = double.tryParse(_priceCtrl.text.trim());
-    final qty = _isUnlimited ? 999 : (int.tryParse(_qtyCtrl.text.trim()) ?? 0);
+    final parsedQty = _isUnlimited ? 0 : int.tryParse(_qtyCtrl.text.trim());
 
-    if ((en.isEmpty && ar.isEmpty) || price == null || price < 0) {
+    if ((en.isEmpty && ar.isEmpty) ||
+        price == null ||
+        price < 0 ||
+        parsedQty == null ||
+        parsedQty < 0) {
       setState(
-        () => _error = 'Please enter at least one product name and valid price.',
+        () => _error =
+            'Please enter a product name, valid price, and non-negative quantity.',
       );
       return;
     }
 
     final resolvedEn = en.isEmpty ? ar : en;
     final resolvedAr = ar.isEmpty ? en : ar;
-    final id =
-        widget.existing?.id ?? 'prod-${DateTime.now().millisecondsSinceEpoch}';
-    final nameKey = widget.existing?.nameKey ?? 'item_name_$id';
-    final descKey = widget.existing?.descriptionKey ?? 'item_desc_$id';
+    final resolvedDescEn = _descEnCtrl.text.trim().isEmpty
+        ? resolvedEn
+        : _descEnCtrl.text.trim();
+    final resolvedDescAr = _descArCtrl.text.trim().isEmpty
+        ? resolvedAr
+        : _descArCtrl.text.trim();
+    final activeCategories = ref.read(catalogProvider).activeCategories;
+    final effectiveCategoryId =
+        activeCategories.any((c) => c.id == _categoryId)
+        ? _categoryId
+        : (activeCategories.firstOrNull?.id ?? '');
 
-    final item = ProductItem(
-      id: id,
-      nameKey: nameKey,
-      descriptionKey: descKey,
-      price: price,
-      quantity: qty,
-      image: _imgCtrl.text.trim(),
-      categoryKey: _categoryKey,
-    );
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
 
-    ref.read(canteenStoreProvider.notifier).saveProduct(
-      isNew: widget.existing == null,
-      product: item,
-      nameEn: resolvedEn,
-      nameAr: resolvedAr,
-      descEn: _descEnCtrl.text.trim().isEmpty
-          ? resolvedEn
-          : _descEnCtrl.text.trim(),
-      descAr: _descArCtrl.text.trim().isEmpty
-          ? resolvedAr
-          : _descArCtrl.text.trim(),
-    );
-
-    Navigator.of(context).pop();
+    try {
+      final notifier = ref.read(catalogProvider.notifier);
+      final priceMinor = toMinorUnits(price);
+      if (widget.existing == null) {
+        final slug = _slugifyCatalogName(resolvedEn, fallbackPrefix: 'item');
+        final keySuffix = slug.replaceAll('-', '_');
+        await notifier.createProduct(
+          slug: slug,
+          categoryId: effectiveCategoryId.isEmpty ? null : effectiveCategoryId,
+          nameKey: 'item_name_$keySuffix',
+          descriptionKey: 'item_desc_$keySuffix',
+          priceMinor: priceMinor,
+          quantity: parsedQty,
+          isUnlimited: _isUnlimited,
+          imageUrl: _imgCtrl.text.trim(),
+          isArchived: _isArchived,
+          nameEn: resolvedEn,
+          nameAr: resolvedAr,
+          descriptionEn: resolvedDescEn,
+          descriptionAr: resolvedDescAr,
+        );
+      } else {
+        await notifier.updateProduct(
+          id: widget.existing!.id,
+          categoryId: effectiveCategoryId.isEmpty ? null : effectiveCategoryId,
+          clearCategoryId: effectiveCategoryId.isEmpty,
+          priceMinor: priceMinor,
+          quantity: parsedQty,
+          isUnlimited: _isUnlimited,
+          imageUrl: _imgCtrl.text.trim(),
+          isArchived: _isArchived,
+          nameEn: resolvedEn,
+          nameAr: resolvedAr,
+          descriptionEn: resolvedDescEn,
+          descriptionAr: resolvedDescAr,
+        );
+      }
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = localizeApiError(error, i18n);
+        });
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
-    final categories = ref.watch(canteenStoreProvider.select((s) => s.categories));
+    final categories = ref.watch(
+      catalogProvider.select((s) => s.activeCategories),
+    );
+    final selectedCategoryValue =
+        categories.any((c) => c.id == _categoryId)
+        ? _categoryId
+        : categories.firstOrNull?.id;
 
     return Padding(
       padding: EdgeInsets.only(
@@ -1808,7 +2009,9 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                       ),
                     ),
                     IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.of(context).pop(),
                       icon: const Icon(Icons.close_rounded),
                     ),
                   ],
@@ -1834,7 +2037,9 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           OutlinedButton.icon(
-                            onPressed: _uploading ? null : _pickAndUploadPhoto,
+                            onPressed: (_uploading || _saving)
+                                ? null
+                                : () => unawaited(_pickAndUploadPhoto()),
                             icon: _uploading
                                 ? const SizedBox(
                                     width: 16,
@@ -1852,6 +2057,7 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                           const SizedBox(height: 8),
                           TextField(
                             controller: _imgCtrl,
+                            enabled: !_saving,
                             decoration: const InputDecoration(
                               labelText: 'Image URL / Path',
                               hintText: '/uploads/... or https://...',
@@ -1866,6 +2072,7 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                 _ResponsivePair(
                   first: TextField(
                     controller: _nameEnCtrl,
+                    enabled: !_saving,
                     textDirection: TextDirection.ltr,
                     decoration: const InputDecoration(
                       labelText: 'Name (English)',
@@ -1873,6 +2080,7 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                   ),
                   second: TextField(
                     controller: _nameArCtrl,
+                    enabled: !_saving,
                     textDirection: TextDirection.rtl,
                     decoration: const InputDecoration(
                       labelText: 'الاسم (عربي)',
@@ -1883,6 +2091,7 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                 _ResponsivePair(
                   first: TextField(
                     controller: _descEnCtrl,
+                    enabled: !_saving,
                     maxLines: 2,
                     textDirection: TextDirection.ltr,
                     decoration: const InputDecoration(
@@ -1891,6 +2100,7 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                   ),
                   second: TextField(
                     controller: _descArCtrl,
+                    enabled: !_saving,
                     maxLines: 2,
                     textDirection: TextDirection.rtl,
                     decoration: const InputDecoration(
@@ -1902,6 +2112,7 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                 _ResponsivePair(
                   first: TextField(
                     controller: _priceCtrl,
+                    enabled: !_saving,
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
@@ -1909,37 +2120,42 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                       labelText: 'Price (${i18n.currencySymbol})',
                     ),
                   ),
-                  second: DropdownButtonFormField<String>(
-                    initialValue: categories.any((c) => c.key == _categoryKey)
-                        ? _categoryKey
-                        : (categories.firstOrNull?.key ?? 'sandwiches'),
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: i18n.t('studio_categories_tab'),
-                    ),
-                    items: [
-                      for (final c in categories)
-                        DropdownMenuItem(
-                          value: c.key,
-                          child: Text(
-                            c.isArchive
-                                ? i18n.t('archive_shelf_label')
-                                : i18n.t(c.nameKey),
-                            overflow: TextOverflow.ellipsis,
+                  second: categories.isEmpty
+                      ? const SizedBox.shrink()
+                      : DropdownButtonFormField<String>(
+                          key: ValueKey<String?>(selectedCategoryValue),
+                          initialValue: selectedCategoryValue,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            labelText: i18n.t('studio_categories_tab'),
                           ),
+                          items: [
+                            for (final c in categories)
+                              DropdownMenuItem(
+                                value: c.id,
+                                child: Text(
+                                  i18n.t(c.nameKey),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: _saving
+                              ? null
+                              : (val) {
+                                  if (val != null) {
+                                    setState(() => _categoryId = val);
+                                  }
+                                },
                         ),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) setState(() => _categoryKey = val);
-                    },
-                  ),
                 ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
                     Switch(
                       value: _isUnlimited,
-                      onChanged: (v) => setState(() => _isUnlimited = v),
+                      onChanged: _saving
+                          ? null
+                          : (v) => setState(() => _isUnlimited = v),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -1953,6 +2169,7 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                         width: 128,
                         child: TextField(
                           controller: _qtyCtrl,
+                          enabled: !_saving,
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(
                             labelText: 'Stock Qty',
@@ -1960,6 +2177,18 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                         ),
                       ),
                   ],
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: _isArchived,
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() => _isArchived = v),
+                  title: Text(
+                    i18n.t('archive_shelf_label'),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 10),
@@ -1975,8 +2204,14 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: _save,
-                    icon: const Icon(Icons.check_rounded),
+                    onPressed: _saving ? null : () => unawaited(_save()),
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.check_rounded),
                     label: Text(i18n.t('save_cta')),
                   ),
                 ),
@@ -1992,7 +2227,7 @@ class _ProductEditorSheetState extends ConsumerState<_ProductEditorSheet> {
 class _BundleEditorSheet extends ConsumerStatefulWidget {
   const _BundleEditorSheet({required this.existing});
 
-  final BundleOffer? existing;
+  final BundleItem? existing;
 
   @override
   ConsumerState<_BundleEditorSheet> createState() => _BundleEditorSheetState();
@@ -2006,6 +2241,7 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
   late bool _isSuggestion;
   late double _discountPercent;
   late Set<String> _selectedIds;
+  bool _saving = false;
   String? _error;
 
   @override
@@ -2027,9 +2263,9 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
     );
     _isSuggestion = b?.isSuggestion ?? false;
     _discountPercent = (b != null && b.discountPercent > 0)
-        ? b.discountPercent
-        : 15;
-    _selectedIds = Set<String>.from(b?.itemIds ?? const []);
+        ? b.discountPercent.toDouble()
+        : 15.0;
+    _selectedIds = Set<String>.from(b?.itemIds ?? const <String>[]);
   }
 
   @override
@@ -2041,7 +2277,9 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
+    final i18n = ref.read(i18nProvider);
     final en = _nameEnCtrl.text.trim();
     final ar = _nameArCtrl.text.trim();
     if ((en.isEmpty && ar.isEmpty) || _selectedIds.length < 2) {
@@ -2053,35 +2291,75 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
 
     final resolvedEn = en.isEmpty ? ar : en;
     final resolvedAr = ar.isEmpty ? en : ar;
-    final id =
-        widget.existing?.id ??
-        'bundle-${DateTime.now().millisecondsSinceEpoch}';
-    final nameKey = widget.existing?.nameKey ?? 'bundle_name_$id';
-    final descKey = widget.existing?.descriptionKey ?? 'bundle_desc_$id';
+    final resolvedDescEn = _descEnCtrl.text.trim().isEmpty
+        ? resolvedEn
+        : _descEnCtrl.text.trim();
+    final resolvedDescAr = _descArCtrl.text.trim().isEmpty
+        ? resolvedAr
+        : _descArCtrl.text.trim();
 
-    final offer = BundleOffer(
-      id: id,
-      nameKey: nameKey,
-      descriptionKey: descKey,
-      itemIds: _selectedIds.toList(growable: false),
-      discountPercent: _isSuggestion ? 0 : _discountPercent,
-      isSuggestion: _isSuggestion,
-      active: widget.existing?.active ?? true,
-      displayOrder: widget.existing?.displayOrder ?? 0,
-    );
+    final prevQtyByProductId = <String, int>{
+      for (final req in widget.existing?.items ?? const <BundleRequirementItem>[])
+        req.productId: req.requiredQuantity,
+    };
+    final orderedIds = _selectedIds.toList(growable: false);
+    final itemsPayload = <Map<String, Object?>>[
+      for (var i = 0; i < orderedIds.length; i++)
+        <String, Object?>{
+          'productId': orderedIds[i],
+          'requiredQuantity': prevQtyByProductId[orderedIds[i]] ?? 1,
+          'displayOrder': i,
+        },
+    ];
 
-    ref.read(canteenStoreProvider.notifier).saveBundle(
-      bundle: offer,
-      nameEn: resolvedEn,
-      nameAr: resolvedAr,
-      descEn: _descEnCtrl.text.trim().isEmpty
-          ? resolvedEn
-          : _descEnCtrl.text.trim(),
-      descAr: _descArCtrl.text.trim().isEmpty
-          ? resolvedAr
-          : _descArCtrl.text.trim(),
-    );
-    Navigator.of(context).pop();
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      final notifier = ref.read(catalogProvider.notifier);
+      final discount = _isSuggestion ? 0 : _discountPercent.round();
+      if (widget.existing == null) {
+        final slug = _slugifyCatalogName(resolvedEn, fallbackPrefix: 'bundle');
+        final keySuffix = slug.replaceAll('-', '_');
+        await notifier.createBundle(
+          slug: slug,
+          nameKey: 'bundle_name_$keySuffix',
+          descriptionKey: 'bundle_desc_$keySuffix',
+          discountPercent: discount,
+          isSuggestion: _isSuggestion,
+          isActive: true,
+          items: itemsPayload,
+          nameEn: resolvedEn,
+          nameAr: resolvedAr,
+          descriptionEn: resolvedDescEn,
+          descriptionAr: resolvedDescAr,
+        );
+      } else {
+        await notifier.updateBundle(
+          id: widget.existing!.id,
+          discountPercent: discount,
+          isSuggestion: _isSuggestion,
+          isActive: widget.existing!.isActive,
+          items: itemsPayload,
+          nameEn: resolvedEn,
+          nameAr: resolvedAr,
+          descriptionEn: resolvedDescEn,
+          descriptionAr: resolvedDescAr,
+        );
+      }
+      if (mounted) {
+        Navigator.of(context).pop();
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = localizeApiError(error, i18n);
+        });
+      }
+    }
   }
 
   @override
@@ -2089,9 +2367,7 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
     final activeProducts = ref.watch(
-      canteenStoreProvider.select(
-        (s) => s.orderedProductsForCategory(null, includeArchived: false),
-      ),
+      catalogProvider.select((s) => s.orderedProductsForCategory(null)),
     );
 
     return Padding(
@@ -2118,7 +2394,9 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
                       ),
                     ),
                     IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.of(context).pop(),
                       icon: const Icon(Icons.close_rounded),
                     ),
                   ],
@@ -2151,14 +2429,16 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
                       ),
                     ],
                     selected: {_isSuggestion},
-                    onSelectionChanged: (s) =>
-                        setState(() => _isSuggestion = s.first),
+                    onSelectionChanged: _saving
+                        ? null
+                        : (s) => setState(() => _isSuggestion = s.first),
                   ),
                 ),
                 const SizedBox(height: 14),
                 _ResponsivePair(
                   first: TextField(
                     controller: _nameEnCtrl,
+                    enabled: !_saving,
                     textDirection: TextDirection.ltr,
                     decoration: const InputDecoration(
                       labelText: 'Title (English)',
@@ -2166,6 +2446,7 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
                   ),
                   second: TextField(
                     controller: _nameArCtrl,
+                    enabled: !_saving,
                     textDirection: TextDirection.rtl,
                     decoration: const InputDecoration(
                       labelText: 'العنوان (عربي)',
@@ -2176,6 +2457,7 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
                 _ResponsivePair(
                   first: TextField(
                     controller: _descEnCtrl,
+                    enabled: !_saving,
                     textDirection: TextDirection.ltr,
                     decoration: const InputDecoration(
                       labelText: 'Subtitle (English)',
@@ -2183,6 +2465,7 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
                   ),
                   second: TextField(
                     controller: _descArCtrl,
+                    enabled: !_saving,
                     textDirection: TextDirection.rtl,
                     decoration: const InputDecoration(
                       labelText: 'الوصف (عربي)',
@@ -2206,8 +2489,9 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
                           max: 50,
                           divisions: 9,
                           label: '${_discountPercent.toStringAsFixed(0)}%',
-                          onChanged: (v) =>
-                              setState(() => _discountPercent = v),
+                          onChanged: _saving
+                              ? null
+                              : (v) => setState(() => _discountPercent = v),
                         ),
                       ),
                     ],
@@ -2231,15 +2515,17 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
                         label: Text(
                           '${i18n.t(p.nameKey)} (${i18n.formatPrice(p.price)})',
                         ),
-                        onSelected: (sel) {
-                          setState(() {
-                            if (sel) {
-                              _selectedIds.add(p.id);
-                            } else {
-                              _selectedIds.remove(p.id);
-                            }
-                          });
-                        },
+                        onSelected: _saving
+                            ? null
+                            : (sel) {
+                                setState(() {
+                                  if (sel) {
+                                    _selectedIds.add(p.id);
+                                  } else {
+                                    _selectedIds.remove(p.id);
+                                  }
+                                });
+                              },
                       ),
                   ],
                 ),
@@ -2257,8 +2543,14 @@ class _BundleEditorSheetState extends ConsumerState<_BundleEditorSheet> {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: _save,
-                    icon: const Icon(Icons.check_rounded),
+                    onPressed: _saving ? null : () => unawaited(_save()),
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.check_rounded),
                     label: Text(i18n.t('save_cta')),
                   ),
                 ),

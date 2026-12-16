@@ -453,8 +453,148 @@ class EvaTranslator {
       'ar': 'تنبيهات جهوزية الطلب',
     },
     'order_ready_channel_desc': {
-      'en': 'High-priority alerts when your EVA Canteen order is ready for pickup.',
+      'en':
+          'High-priority alerts when your EVA Canteen order is ready for pickup.',
       'ar': 'تنبيهات عالية الأولوية عند جهوزية طلبك للاستلام من كانتين إيفا.',
     },
+    'role_staff_badge': {'en': 'Kitchen Staff', 'ar': 'طاقم المطبخ'},
+    'status_cancelled': {'en': 'Cancelled', 'ar': 'ملغي'},
+    'cancel_order_cta': {'en': 'Cancel order', 'ar': 'إلغاء الطلب'},
+    'cancel_order_confirm_title': {
+      'en': 'Cancel this order?',
+      'ar': 'هل تريد إلغاء هذا الطلب؟',
+    },
+    'cancel_order_confirm_body': {
+      'en':
+          'Stock will be restored immediately. Wallet payments are refunded automatically.',
+      'ar':
+          'سيتم استرجاع الكمية فوراً، وإذا تم الدفع بالمحفظة سيُرد المبلغ تلقائياً.',
+    },
+    'cancel_order_reason_hint': {
+      'en': 'Reason (optional)',
+      'ar': 'سبب الإلغاء (اختياري)',
+    },
+    'order_cancelled_toast': {
+      'en': 'Order cancelled.',
+      'ar': 'تم إلغاء الطلب.',
+    },
+    'order_cancelled_refund_toast': {
+      'en': 'Order cancelled and wallet refunded.',
+      'ar': 'تم إلغاء الطلب واسترداد المبلغ إلى المحفظة.',
+    },
+    'wallet_history_title': {
+      'en': 'Wallet History',
+      'ar': 'سجل المحفظة',
+    },
+    'wallet_history_cta': {
+      'en': 'View transactions',
+      'ar': 'عرض المعاملات',
+    },
+    'wallet_history_empty': {
+      'en': 'No wallet transactions yet.',
+      'ar': 'لا توجد معاملات في المحفظة بعد.',
+    },
+    'wallet_actor_order': {'en': 'Order payment', 'ar': 'دفع طلب'},
+    'wallet_actor_refund': {'en': 'Order refund', 'ar': 'استرداد طلب'},
+    'wallet_actor_admin': {'en': 'Counter adjustment', 'ar': 'تعديل الكاونتر'},
+    'load_more_cta': {'en': 'Load more', 'ar': 'عرض المزيد'},
+    'unlimited_stock_toggle': {
+      'en': 'Unlimited / Made to order',
+      'ar': 'كمية غير محدودة / يُحضّر عند الطلب',
+    },
+    'password_min_8_error': {
+      'en': 'Password must be at least 8 characters.',
+      'ar': 'يجب أن تكون كلمة المرور 8 أحرف على الأقل.',
+    },
+    'passwords_mismatch_error': {
+      'en': 'Passwords do not match.',
+      'ar': 'كلمتا المرور غير متطابقتين.',
+    },
+    'valid_email_password_error': {
+      'en': 'Please enter a valid email and password.',
+      'ar': 'يرجى إدخال بريد إلكتروني وكلمة مرور صحيحين.',
+    },
+    'config_dry_run_cta': {'en': 'Validate (Dry Run)', 'ar': 'فحص قبل الاستيراد'},
+    'config_import_apply_cta': {
+      'en': 'Import & Apply',
+      'ar': 'استيراد وتطبيق',
+    },
+    'err_invalid_credentials': {
+      'en': 'Invalid email or password.',
+      'ar': 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+    },
+    'err_email_exists': {
+      'en': 'An account with this email already exists.',
+      'ar': 'يوجد حساب مسجل بهذا البريد الإلكتروني بالفعل.',
+    },
+    'err_account_disabled': {
+      'en': 'This account is disabled.',
+      'ar': 'هذا الحساب معطّل حالياً.',
+    },
+    'err_session_expired': {
+      'en': 'Your session has expired. Please sign in again.',
+      'ar': 'انتهت صلاحية الجلسة. يرجى تسجيل الدخول مجدداً.',
+    },
+    'err_insufficient_balance': {
+      'en': 'Insufficient wallet balance.',
+      'ar': 'رصيد المحفظة غير كافٍ.',
+    },
+    'err_insufficient_stock': {
+      'en': 'Insufficient stock for one or more items.',
+      'ar': 'الكمية المتاحة لا تكفي لأحد المنتجات.',
+    },
+    'err_product_unavailable': {
+      'en': 'One or more products are no longer available.',
+      'ar': 'أحد المنتجات لم يعد متوفراً.',
+    },
+    'err_payment_disabled': {
+      'en': 'Selected payment method is currently disabled.',
+      'ar': 'طريقة الدفع المختارة غير متاحة حالياً.',
+    },
+    'err_invalid_transition': {
+      'en': 'This order can no longer be moved to that status.',
+      'ar': 'لا يمكن نقل الطلب إلى هذه الحالة.',
+    },
+    'err_cannot_cancel_preparing': {
+      'en': 'Orders being prepared can only be cancelled by kitchen staff.',
+      'ar': 'الطلبات قيد التحضير لا يمكن إلغاؤها إلا بواسطة طاقم المطبخ.',
+    },
+    'err_category_not_empty': {
+      'en': 'Move or delete items in this category before deleting it.',
+      'ar': 'انقل أو احذف الأصناف داخل الفئة قبل حذفها.',
+    },
+    'err_idempotency_conflict': {
+      'en': 'Order checkout conflict detected. Please retry.',
+      'ar': 'تعارض في إرسال الطلب. يرجى المحاولة مجدداً.',
+    },
+    'err_idempotency_in_progress': {
+      'en': 'Previous submission is still processing. Please wait.',
+      'ar': 'جاري معالجة الطلب السابق، يرجى الانتظار قليلاً.',
+    },
+    'err_rate_limited': {
+      'en': 'Too many requests. Please wait a moment and try again.',
+      'ar': 'محاولات كثيرة جداً. يرجى الانتظار والمحاولة لاحقاً.',
+    },
+    'err_validation': {
+      'en': 'Please check the entered details and try again.',
+      'ar': 'يرجى التحقق من البيانات المدخلة والمحاولة مجدداً.',
+    },
+    'err_forbidden': {
+      'en': 'You do not have permission for this action.',
+      'ar': 'ليست لديك صلاحية لتنفيذ هذا الإجراء.',
+    },
+    'err_network': {
+      'en': 'Unable to reach canteen server. Check your connection.',
+      'ar': 'تعذر الاتصال بخادم الكانتين. تحقق من الإنترنت.',
+    },
+    'err_timeout': {
+      'en': 'Server request timed out. Please try again.',
+      'ar': 'انتهت مهلة الطلب. يرجى المحاولة مجدداً.',
+    },
+    'err_unexpected': {
+      'en': 'Something went wrong. Please try again.',
+      'ar': 'حدث خطأ غير متوقع. يرجى المحاولة مجدداً.',
+    },
+    'retry_cta': {'en': 'Retry', 'ar': 'إعادة المحاولة'},
   };
 }

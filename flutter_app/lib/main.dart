@@ -9,14 +9,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app/app_router.dart';
 import 'core/media/eva_image_cache.dart';
 import 'core/notifications/notification_providers.dart';
-import 'core/state/canteen_providers.dart';
+import 'core/state/app_preferences_provider.dart';
+import 'core/state/i18n_provider.dart';
 import 'design_system/eva_theme.dart';
 import 'features/splash/eva_splash_overlay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   EvaImageCache.configureMemoryCache();
-  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final prefs = await SharedPreferences.getInstance();
 
   runApp(
@@ -51,14 +52,14 @@ class EvaCanteenApp extends ConsumerWidget {
       title: i18n.t('canteen_name'),
       theme: theme,
       locale: prefs.locale,
-      supportedLocales: const [Locale('en'), Locale('ar')],
-      localizationsDelegates: const [
+      supportedLocales: const <Locale>[Locale('en'), Locale('ar')],
+      localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
       routerConfig: router,
-      builder: (context, child) => EvaSplashOverlay(
+      builder: (BuildContext context, Widget? child) => EvaSplashOverlay(
         forceShowInTests: forceShowSplashInTests,
         child: child ?? const SizedBox.shrink(),
       ),

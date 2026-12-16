@@ -1,12 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/domain_models.dart';
-import '../../core/state/canteen_providers.dart';
+import '../../core/state/i18n_provider.dart';
 import '../../design_system/eva_theme.dart';
 import '../../design_system/widgets/eva_widgets.dart';
+import '../auth/state/auth_provider.dart';
+import '../catalog/state/catalog_provider.dart';
+import 'state/cart_provider.dart';
 
 Future<void> showCartCheckoutSheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -50,8 +55,8 @@ class _CartCheckoutSheetState extends ConsumerState<CartCheckoutSheet>
   @override
   void initState() {
     super.initState();
-    final initialSummary = ref.read(cartPricingProvider);
-    final productsById = ref.read(canteenStoreProvider).productsById;
+    final initialSummary = ref.read(cartProvider);
+    final productsById = ref.read(catalogProvider).productsById;
     for (final mapEntry in initialSummary.quantities.entries) {
       final prod = productsById[mapEntry.key];
       if (prod != null) {
@@ -81,7 +86,7 @@ class _CartCheckoutSheetState extends ConsumerState<CartCheckoutSheet>
   }
 
   void _syncCartEntries(
-    CartPricingSummary nextSummary,
+    CartState nextSummary,
     Map<String, ProductItem> productsById,
   ) {
     final disableMotion =
@@ -152,21 +157,18 @@ class _CartCheckoutSheetState extends ConsumerState<CartCheckoutSheet>
   Widget build(BuildContext context) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
-    final (paymentMethods, user, isCanteenOpen, checkoutBusy) = ref.watch(
-      canteenStoreProvider.select(
-        (s) => (
-          s.paymentMethods,
-          s.currentUser,
-          s.isCanteenOpen,
-          s.checkoutBusy,
-        ),
+    final user = ref.watch(authProvider.select((AuthState a) => a.user));
+    final (paymentMethods, isCanteenOpen) = ref.watch(
+      catalogProvider.select(
+        (CatalogState c) => (c.settings.paymentMethods, c.settings.canteenOpen),
       ),
     );
-    final summary = ref.watch(cartPricingProvider);
+    final summary = ref.watch(cartProvider);
+    final checkoutBusy = summary.isSubmitting;
     final cartNotifier = ref.read(cartProvider.notifier);
 
-    ref.listen<CartPricingSummary>(cartPricingProvider, (prev, next) {
-      _syncCartEntries(next, ref.read(canteenStoreProvider).productsById);
+    ref.listen<CartState>(cartProvider, (CartState? prev, CartState next) {
+      _syncCartEntries(next, ref.read(catalogProvider).productsById);
     });
 
     final enabledMethods = paymentMethods.enabledKeys;
@@ -174,7 +176,7 @@ class _CartCheckoutSheetState extends ConsumerState<CartCheckoutSheet>
         ? _selectedMethod
         : (enabledMethods.firstOrNull ?? 'cash');
 
-    final isGuest = user == null || user.role == UserRole.guest;
+    final isGuest = user == null;
     final walletInsufficient =
         !isGuest &&
         activeMethod == 'wallet' &&
@@ -385,11 +387,11 @@ class _CartCheckoutSheetState extends ConsumerState<CartCheckoutSheet>
                                                       ),
                                                   child: _ReceiptLine(
                                                     label:
-                                                        '${i18n.t(discount.bundle.nameKey)} (-${discount.bundle.discountPercent.toInt()}%)',
+                                                        '${i18n.t(discount.nameKey)} (-${discount.discountPercent}%)',
                                                     value:
-                                                        '-${i18n.formatPrice(discount.discountAmount)}',
+                                                        '-${i18n.formatPrice(discount.totalDiscount)}',
                                                     numericValue:
-                                                        discount.discountAmount,
+                                                        discount.totalDiscount,
                                                     highlightColor:
                                                         tokens.statusDeliveredFg,
                                                   ),
@@ -748,11 +750,13 @@ class _CartCheckoutSheetState extends ConsumerState<CartCheckoutSheet>
                                                     walletInsufficient)
                                                 ? null
                                                 : () async {
-                                                    HapticFeedback.mediumImpact();
+                                                    unawaited(
+                                                      HapticFeedback
+                                                          .mediumImpact(),
+                                                    );
                                                     final confirmed = await ref
                                                         .read(
-                                                          canteenStoreProvider
-                                                              .notifier,
+                                                          cartProvider.notifier,
                                                         )
                                                         .submitOrder(
                                                           paymentMethod:
@@ -997,7 +1001,7 @@ class _CartProductRowState extends ConsumerState<_CartProductRow>
             SizedBox(
               width: 54,
               height: 54,
-              child: EvaProductImage(imageUrl: product.image, borderRadius: 10),
+              child: EvaProductImage(imageUrl: product.imageUrl, borderRadius: 10),
             ),
             const SizedBox(width: 11),
             Expanded(

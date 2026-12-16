@@ -1,10 +1,13 @@
 # Dependencies
 node_modules/
 
-# Environment variables
+# Environment variables & signing keys
 .env
 .env.*
 !.env.example
+flutter_app/android/key.properties
+*.jks
+*.keystore
 
 # Build & coverage artifacts
 backend/dist/

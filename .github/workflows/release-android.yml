@@ -159,18 +159,45 @@ jobs:
             echo "GOOGLE_SERVICES_JSON_B64 not set; building without google-services.json."
           fi
 
+      - name: Decode Android release keystore (if configured)
+        id: keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > flutter_app/android/app/upload-keystore.jks
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "extra_gradle_args=" >> "$GITHUB_OUTPUT"
+            echo "Decoded Android release keystore."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "extra_gradle_args=-PallowUnsignedRelease=true" >> "$GITHUB_OUTPUT"
+            echo "ANDROID_KEYSTORE_B64 not set; building unsigned release APKs."
+          fi
+
       - name: Build Split APKs (arm64-v8a & armeabi-v7a)
         working-directory: flutter_app
+        env:
+          ANDROID_KEYSTORE_PATH: upload-keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+          flutter build apk --release ${{ steps.keystore.outputs.extra_gradle_args }} --split-per-abi --target-platform android-arm,android-arm64
           mkdir -p ../android_assets
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../android_assets/EVA-Canteen-${{ steps.meta.outputs.tag }}-arm64-v8a.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "../android_assets/EVA-Canteen-${{ steps.meta.outputs.tag }}-armeabi-v7a.apk"
 
       - name: Build Universal APK (all ABIs)
         working-directory: flutter_app
+        env:
+          ANDROID_KEYSTORE_PATH: upload-keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          flutter build apk --release
+          flutter build apk --release ${{ steps.keystore.outputs.extra_gradle_args }}
           cp build/app/outputs/flutter-apk/app-release.apk "../android_assets/EVA-Canteen-${{ steps.meta.outputs.tag }}-universal.apk"
 
       - name: Compute APK Sizes

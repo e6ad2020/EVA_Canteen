@@ -6,13 +6,18 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/localization/eva_i18n.dart';
-import '../../core/media/eva_image_cache.dart';
 import '../../core/models/domain_models.dart';
+import '../../core/network/api_error.dart';
 import '../../core/notifications/notification_providers.dart';
 import '../../core/notifications/notification_service.dart';
-import '../../core/state/canteen_providers.dart';
+import '../../core/state/app_preferences_provider.dart';
+import '../../core/state/i18n_provider.dart';
+import '../../core/state/network_providers.dart';
+import '../../core/state/ui_notice_provider.dart';
 import '../../design_system/eva_theme.dart';
 import '../../design_system/widgets/eva_widgets.dart';
+import '../auth/state/auth_provider.dart';
+import '../student/student_wallet_history_sheet.dart';
 
 class SharedSettingsView extends ConsumerStatefulWidget {
   const SharedSettingsView({super.key});
@@ -22,27 +27,13 @@ class SharedSettingsView extends ConsumerStatefulWidget {
 }
 
 class _SharedSettingsViewState extends ConsumerState<SharedSettingsView> {
-  static const String _kProjectTeamImageUrl =
-      'https://i.postimg.cc/jdTC3Sq2/Whats-App-Image-2024-12-10-at-13-31-40-da111f53.jpg';
   static const double _kProjectTeamImageWidth = 280.0;
   static const double _kProjectTeamImageBorder = 1.8;
-  static const double _kProjectTeamImageInnerWidth =
-      _kProjectTeamImageWidth - (_kProjectTeamImageBorder * 2);
 
-  bool _didPrecacheProjectImage = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_didPrecacheProjectImage) {
-      _didPrecacheProjectImage = true;
-      unawaited(
-        EvaImageCache.precacheUrl(
-          context,
-          url: _kProjectTeamImageUrl,
-          logicalWidth: _kProjectTeamImageInnerWidth,
-        ),
-      );
+  Future<void> _handleSignOut({bool allDevices = false}) async {
+    await ref.read(authProvider.notifier).logout(allDevices: allDevices);
+    if (mounted) {
+      context.go('/welcome');
     }
   }
 
@@ -50,8 +41,9 @@ class _SharedSettingsViewState extends ConsumerState<SharedSettingsView> {
   Widget build(BuildContext context) {
     final prefs = ref.watch(appPreferencesProvider);
     final prefsNotifier = ref.read(appPreferencesProvider.notifier);
-    final user = ref.watch(canteenStoreProvider.select((s) => s.currentUser));
-    final socket = ref.watch(socketClientProvider);
+    final authState = ref.watch(authProvider);
+    final user = authState.user;
+    final serverConfig = ref.watch(serverConfigProvider);
     final i18n = ref.watch(i18nProvider);
     final tokens = EvaTokens.of(context);
 
@@ -80,115 +72,171 @@ class _SharedSettingsViewState extends ConsumerState<SharedSettingsView> {
           16,
           32 + EvaFloatingNavBar.bottomClearance(context),
         ),
-            children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (user != null) ...[
-                        EvaReveal(
-                          index: 0,
-                          child: EvaSurfaceCard(
-                            padding: const EdgeInsets.all(18),
-                            child: LayoutBuilder(
-                              builder: (context, constraints) {
-                                final compact = constraints.maxWidth < 380;
-                                final signOutBtn = OutlinedButton.icon(
-                                  onPressed: () {
-                                    ref
-                                        .read(canteenStoreProvider.notifier)
-                                        .logout();
-                                    context.go('/welcome');
-                                  },
-                                  icon: const Icon(
-                                    Icons.logout_rounded,
-                                    size: 17,
-                                  ),
-                                  label: Text(
-                                    user.role == UserRole.guest
-                                        ? i18n.t('sign_in_tab')
-                                        : i18n.t('sign_out_cta'),
-                                  ),
-                                );
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (user != null || authState.isGuest) ...[
+                    EvaReveal(
+                      index: 0,
+                      child: EvaSurfaceCard(
+                        padding: const EdgeInsets.all(18),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final compact = constraints.maxWidth < 420;
+                            final isGuest = user == null;
+                            final signOutBtn = OutlinedButton.icon(
+                              onPressed: () => unawaited(_handleSignOut()),
+                              icon: const Icon(Icons.logout_rounded, size: 17),
+                              label: Text(
+                                isGuest
+                                    ? i18n.t('sign_in_tab')
+                                    : i18n.t('sign_out_cta'),
+                              ),
+                            );
 
-                                final userMeta = Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        user.role == UserRole.guest
-                                            ? i18n.t('guest_mode_short')
-                                            : user.email,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(
+                            final userMeta = Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isGuest
+                                        ? i18n.t('guest_mode_short')
+                                        : user.email,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleMedium,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    isGuest
+                                        ? i18n.t('browse_menu_guest')
+                                        : switch (user.role) {
+                                            UserRole.admin => i18n.t(
+                                              'admin_portal_title',
+                                            ),
+                                            UserRole.staff => i18n.t(
+                                              'role_staff_badge',
+                                            ),
+                                            UserRole.student =>
+                                              '${i18n.t('wallet_balance_label')}: ${i18n.formatPrice(user.balance)}',
+                                          },
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            );
+
+                            final avatar = EvaAvatar(
+                              profilePic: user?.profilePic ?? 'pfp1.png',
+                              radius: 24,
+                            );
+
+                            final signedInActions = user == null
+                                ? const <Widget>[]
+                                : <Widget>[
+                                    if (user.isStudent)
+                                      OutlinedButton.icon(
+                                        key: const ValueKey(
+                                          'settings_wallet_history_button',
+                                        ),
+                                        onPressed: () => unawaited(
+                                          StudentWalletHistorySheet.show(
+                                            context,
+                                          ),
+                                        ),
+                                        icon: const Icon(
+                                          Icons.receipt_long_rounded,
+                                          size: 17,
+                                        ),
+                                        label: Text(i18n.t('wallet_history_cta')),
+                                      ),
+                                    OutlinedButton.icon(
+                                      key: const ValueKey(
+                                        'settings_profile_security_button',
+                                      ),
+                                      onPressed: () => unawaited(
+                                        _showAccountSecurityDialog(
                                           context,
-                                        ).textTheme.titleMedium,
+                                          user,
+                                          i18n,
+                                          tokens,
+                                        ),
                                       ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        switch (user.role) {
-                                          UserRole.admin => i18n.t(
-                                            'admin_portal_title',
-                                          ),
-                                          UserRole.student =>
-                                            '${i18n.t('wallet_balance_label')}: ${i18n.formatPrice(user.balance)}',
-                                          UserRole.guest => i18n.t(
-                                            'browse_menu_guest',
-                                          ),
-                                        },
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.bodySmall,
+                                      icon: const Icon(
+                                        Icons.manage_accounts_outlined,
+                                        size: 17,
                                       ),
-                                    ],
-                                  ),
-                                );
-
-                                if (compact) {
-                                  return Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          EvaAvatar(
-                                            profilePic: user.profilePic,
-                                            radius: 24,
-                                          ),
-                                          const SizedBox(width: 12),
-                                          userMeta,
-                                        ],
+                                      label: Text(
+                                        i18n.isRtl
+                                            ? 'الحساب والأمان'
+                                            : 'Profile & Security',
                                       ),
-                                      const SizedBox(height: 12),
-                                      signOutBtn,
-                                    ],
-                                  );
-                                }
-
-                                return Row(
-                                  children: [
-                                    EvaAvatar(
-                                      profilePic: user.profilePic,
-                                      radius: 24,
                                     ),
+                                  ];
+
+                            if (compact) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    children: [
+                                      avatar,
+                                      const SizedBox(width: 12),
+                                      userMeta,
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  if (signedInActions.isNotEmpty) ...[
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: signedInActions,
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  signOutBtn,
+                                ],
+                              );
+                            }
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    avatar,
                                     const SizedBox(width: 14),
                                     userMeta,
                                     const SizedBox(width: 10),
                                     signOutBtn,
                                   ],
-                                );
-                              },
-                            ),
-                          ),
+                                ),
+                                if (signedInActions.isNotEmpty) ...[
+                                  const SizedBox(height: 12),
+                                  Wrap(
+                                    spacing: 10,
+                                    runSpacing: 8,
+                                    children: signedInActions,
+                                  ),
+                                ],
+                              ],
+                            );
+                          },
                         ),
-                        const SizedBox(height: 16),
-                      ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
 
                       EvaReveal(
                         index: 1,
@@ -378,7 +426,7 @@ class _SharedSettingsViewState extends ConsumerState<SharedSettingsView> {
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
-                                          socket.httpBaseUrl,
+                                          serverConfig.httpBaseUrl,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: Theme.of(
@@ -405,7 +453,7 @@ class _SharedSettingsViewState extends ConsumerState<SharedSettingsView> {
                       ),
                       const SizedBox(height: 16),
 
-                      if (user == null || user.isStudent) ...[
+                      if (authState.isGuest || (user != null && user.isStudent)) ...[
                         const EvaReveal(
                           index: 3,
                           child: _OrderReadyAlertsCard(),
@@ -582,61 +630,30 @@ class _SharedSettingsViewState extends ConsumerState<SharedSettingsView> {
                               borderRadius: BorderRadius.circular(
                                 14 - _kProjectTeamImageBorder,
                               ),
-                              child: EvaCachedImage(
-                                url: _kProjectTeamImageUrl,
-                                fit: BoxFit.cover,
-                                placeholderBuilder: (_) => DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [
-                                        tokens.brandSoftBg,
-                                        tokens.surfaceSubtle,
-                                      ],
-                                    ),
-                                  ),
-                                  child: Center(
-                                    child: Icon(
-                                      Icons.groups_rounded,
-                                      size: 40,
-                                      color: tokens.brandPrimary.withValues(
-                                        alpha: 0.35,
-                                      ),
-                                    ),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [
+                                      tokens.brandSoftBg,
+                                      tokens.surfaceSubtle,
+                                    ],
                                   ),
                                 ),
-                                errorBuilder: (_) => DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [
-                                        tokens.brandSoftBg,
-                                        tokens.surfaceSubtle,
-                                      ],
-                                    ),
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(16),
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        const EvaBrandLogo(size: 60),
-                                        const SizedBox(height: 10),
-                                        Text(
-                                          i18n.t('about_project_school_badge'),
-                                          textAlign: TextAlign.center,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.labelMedium
-                                              ?.copyWith(
-                                                color: tokens.textSecondary,
-                                                fontWeight: FontWeight.w700,
-                                              ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Image.asset(
+                                    'assets/images/logo.png',
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (_, _, _) => Center(
+                                      child: Icon(
+                                        Icons.groups_rounded,
+                                        size: 40,
+                                        color: tokens.brandPrimary.withValues(
+                                          alpha: 0.35,
                                         ),
-                                      ],
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -844,27 +861,284 @@ class _SharedSettingsViewState extends ConsumerState<SharedSettingsView> {
     );
   }
 
+  Future<void> _showAccountSecurityDialog(
+    BuildContext context,
+    UserProfile user,
+    EvaTranslator i18n,
+    EvaTokens tokens,
+  ) async {
+    String selectedPic = user.profilePic;
+    final currentPwdCtrl = TextEditingController();
+    final newPwdCtrl = TextEditingController();
+    final confirmPwdCtrl = TextEditingController();
+    bool isSaving = false;
+    bool obscure = true;
+    String? err;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(
+            i18n.isRtl ? 'الحساب والأمان' : 'Profile & Security',
+          ),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    i18n.isRtl ? 'اختر الصورة الرمزية' : 'Choose Avatar',
+                    style: Theme.of(ctx).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      for (final pic in UserProfile.avatarPics)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: isSaving
+                              ? null
+                              : () => setDialogState(() => selectedPic = pic),
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: selectedPic == pic
+                                    ? tokens.brandPrimary
+                                    : Colors.transparent,
+                                width: 2.2,
+                              ),
+                            ),
+                            child: EvaAvatar(profilePic: pic, radius: 24),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const Divider(height: 24),
+                  Text(
+                    i18n.isRtl ? 'تغيير كلمة المرور' : 'Change Password',
+                    style: Theme.of(ctx).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: currentPwdCtrl,
+                    enabled: !isSaving,
+                    obscureText: obscure,
+                    decoration: InputDecoration(
+                      labelText: i18n.isRtl
+                          ? 'كلمة المرور الحالية'
+                          : 'Current password',
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setDialogState(() => obscure = !obscure),
+                        icon: Icon(
+                          obscure
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: newPwdCtrl,
+                    enabled: !isSaving,
+                    obscureText: obscure,
+                    decoration: InputDecoration(
+                      labelText: i18n.isRtl
+                          ? 'كلمة المرور الجديدة (8 أحرف على الأقل)'
+                          : 'New password (min 8 chars)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: confirmPwdCtrl,
+                    enabled: !isSaving,
+                    obscureText: obscure,
+                    decoration: InputDecoration(
+                      labelText: i18n.t('confirm_password_label'),
+                    ),
+                  ),
+                  if (err != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      err!,
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: tokens.statusClosedFg,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: isSaving
+                          ? null
+                          : () {
+                              Navigator.pop(ctx);
+                              unawaited(_handleSignOut(allDevices: true));
+                            },
+                      icon: Icon(
+                        Icons.devices_other_rounded,
+                        size: 18,
+                        color: tokens.statusClosedFg,
+                      ),
+                      label: Text(
+                        i18n.isRtl
+                            ? 'تسجيل الخروج من جميع الأجهزة'
+                            : 'Sign out all devices',
+                        style: TextStyle(color: tokens.statusClosedFg),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSaving ? null : () => Navigator.pop(ctx),
+              child: Text(i18n.t('cancel_cta')),
+            ),
+            FilledButton(
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      final curr = currentPwdCtrl.text;
+                      final next = newPwdCtrl.text;
+                      final confirm = confirmPwdCtrl.text;
+                      final picChanged = selectedPic != user.profilePic;
+                      final pwdRequested = next.isNotEmpty || curr.isNotEmpty;
+
+                      if (pwdRequested) {
+                        if (curr.isEmpty) {
+                          setDialogState(() {
+                            err = i18n.isRtl
+                                ? 'أدخل كلمة المرور الحالية أولاً.'
+                                : 'Enter your current password.';
+                          });
+                          return;
+                        }
+                        if (next.length < 8) {
+                          setDialogState(() {
+                            err = i18n.t('password_min_8_error');
+                          });
+                          return;
+                        }
+                        if (next != confirm) {
+                          setDialogState(() {
+                            err = i18n.t('passwords_mismatch_error');
+                          });
+                          return;
+                        }
+                      }
+
+                      if (!picChanged && !pwdRequested) {
+                        Navigator.pop(ctx);
+                        return;
+                      }
+
+                      setDialogState(() {
+                        isSaving = true;
+                        err = null;
+                      });
+
+                      try {
+                        final res = await ref
+                            .read(authProvider.notifier)
+                            .updateProfile(
+                              profilePic: picChanged ? selectedPic : null,
+                              currentPassword: pwdRequested ? curr : null,
+                              newPassword: pwdRequested ? next : null,
+                            );
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                        }
+                        if (mounted) {
+                          final msg = res.revokedSessionsCount > 0
+                              ? (i18n.isRtl
+                                    ? 'تم التحديث وإنهاء ${res.revokedSessionsCount} جلسات أخرى.'
+                                    : 'Updated (${res.revokedSessionsCount} other session(s) signed out).')
+                              : i18n.t('save_cta');
+                          ref.read(uiNoticeProvider.notifier).show(msg);
+                        }
+                      } catch (error) {
+                        if (ctx.mounted) {
+                          setDialogState(() {
+                            isSaving = false;
+                            err = localizeApiError(error, i18n);
+                          });
+                        }
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(i18n.t('save_cta')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showServerDialog(
     BuildContext context,
     WidgetRef ref,
     String initialValue,
   ) {
+    final i18n = ref.read(i18nProvider);
+    final tokens = EvaTokens.of(context);
     final ctrl = TextEditingController(text: initialValue);
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Server Endpoint'),
-        content: TextField(
-          controller: ctrl,
-          textDirection: TextDirection.ltr,
-          decoration: const InputDecoration(
-            hintText: 'https://eva-canteen-backend.onrender.com',
-          ),
+        title: Text(i18n.t('server_connection_label')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: ctrl,
+              textDirection: TextDirection.ltr,
+              decoration: const InputDecoration(
+                hintText: 'https://eva-canteen-backend.onrender.com',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              i18n.isRtl
+                  ? 'تغيير الخادم يُسجّل الخروج من الجلسة الحالية.'
+                  : 'Changing the server signs out active sessions.',
+              style: Theme.of(
+                ctx,
+              ).textTheme.bodySmall?.copyWith(color: tokens.textSecondary),
+            ),
+          ],
         ),
         actions: [
+          if (initialValue.trim().isNotEmpty)
+            TextButton(
+              onPressed: () {
+                ref
+                    .read(appPreferencesProvider.notifier)
+                    .setCustomServerOrigin(null);
+                Navigator.pop(ctx);
+              },
+              child: Text(i18n.isRtl ? 'إعادة ضبط' : 'Reset'),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+            child: Text(i18n.t('cancel_cta')),
           ),
           FilledButton(
             onPressed: () {
@@ -873,7 +1147,7 @@ class _SharedSettingsViewState extends ConsumerState<SharedSettingsView> {
                   .setCustomServerOrigin(ctrl.text);
               Navigator.pop(ctx);
             },
-            child: const Text('Apply'),
+            child: Text(i18n.t('save_cta')),
           ),
         ],
       ),
@@ -1129,9 +1403,11 @@ class _OrderReadyAlertsCard extends ConsumerWidget {
                       ? null
                       : () {
                           HapticFeedback.selectionClick();
-                          ref
-                              .read(notificationControllerProvider.notifier)
-                              .requestPermissionAndSync();
+                          unawaited(
+                            ref
+                                .read(notificationControllerProvider.notifier)
+                                .requestPermissionAndSync(),
+                          );
                         },
                   icon: const Icon(Icons.notifications_active_outlined, size: 18),
                   label: Text(i18n.t('notifications_enable_cta')),

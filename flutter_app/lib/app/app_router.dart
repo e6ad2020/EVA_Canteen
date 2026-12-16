@@ -1,25 +1,29 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models/domain_models.dart';
 import '../core/notifications/notification_providers.dart';
-import '../core/state/canteen_providers.dart';
 import '../features/admin/admin_analytics_view.dart';
 import '../features/admin/admin_catalog_studio_view.dart';
 import '../features/admin/admin_kds_view.dart';
 import '../features/admin/admin_ops_wallet_view.dart';
 import '../features/admin/admin_shell_screen.dart';
+import '../features/auth/state/auth_provider.dart';
 import '../features/auth/welcome_auth_screen.dart';
 import '../features/settings/shared_settings_view.dart';
 import '../features/student/student_menu_view.dart';
 import '../features/student/student_orders_view.dart';
 import '../features/student/student_shell_screen.dart';
 
-final Animatable<double> _kRouteFadeTween = CurveTween(
-  curve: Curves.easeOutCubic,
-);
-final Animatable<double> _kRouteScaleTween = Tween<double>(
+final _kRouteFadeTween = Tween<double>(
+  begin: 0.0,
+  end: 1.0,
+).chain(CurveTween(curve: Curves.easeOutCubic));
+
+final _kRouteScaleTween = Tween<double>(
   begin: 0.985,
   end: 1.0,
 ).chain(CurveTween(curve: Curves.easeOutCubic));
@@ -33,36 +37,48 @@ CustomTransitionPage<void> _buildEvaTransitionPage({
     transitionDuration: const Duration(milliseconds: 240),
     reverseTransitionDuration: const Duration(milliseconds: 200),
     child: RepaintBoundary(child: child),
-    transitionsBuilder: (context, animation, secondaryAnimation, pageChild) {
-      return FadeTransition(
-        opacity: _kRouteFadeTween.animate(animation),
-        child: ScaleTransition(
-          scale: _kRouteScaleTween.animate(animation),
-          child: pageChild,
-        ),
-      );
-    },
+    transitionsBuilder:
+        (
+          BuildContext context,
+          Animation<double> animation,
+          Animation<double> secondaryAnimation,
+          Widget pageChild,
+        ) {
+          return FadeTransition(
+            opacity: _kRouteFadeTween.animate(animation),
+            child: ScaleTransition(
+              scale: _kRouteScaleTween.animate(animation),
+              child: pageChild,
+            ),
+          );
+        },
   );
 }
 
-final appRouterProvider = Provider<GoRouter>((ref) {
-  final authRefresh = ValueNotifier<UserProfile?>(
-    ref.read(canteenStoreProvider).currentUser,
-  );
+final appRouterProvider = Provider<GoRouter>((Ref ref) {
+  final authRefresh = ValueNotifier<AuthState>(ref.read(authProvider));
 
-  final initialUser = authRefresh.value;
+  final initialAuth = authRefresh.value;
   final initialPending = ref.read(pendingDeepLinkProvider);
   String initialLocation;
-  if (initialUser == null) {
+  if (!initialAuth.isAuthenticated && !initialAuth.isGuest) {
     initialLocation = '/welcome';
-  } else if (initialUser.isAdmin) {
+  } else if (initialAuth.isOperator) {
     initialLocation = '/admin/kds';
     if (initialPending != null) {
-      Future.microtask(() => ref.read(pendingDeepLinkProvider.notifier).clear());
+      unawaited(
+        Future<void>.microtask(
+          () => ref.read(pendingDeepLinkProvider.notifier).clear(),
+        ),
+      );
     }
   } else if (initialPending != null && initialPending.isNotEmpty) {
     initialLocation = initialPending;
-    Future.microtask(() => ref.read(pendingDeepLinkProvider.notifier).clear());
+    unawaited(
+      Future<void>.microtask(
+        () => ref.read(pendingDeepLinkProvider.notifier).clear(),
+      ),
+    );
   } else {
     initialLocation = '/menu';
   }
@@ -70,115 +86,155 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
     initialLocation: initialLocation,
     refreshListenable: authRefresh,
-    redirect: (context, state) {
-      final user = authRefresh.value;
+    redirect: (BuildContext context, GoRouterState state) {
+      final auth = authRefresh.value;
       final loc = state.matchedLocation;
 
       if (loc == '/') {
-        if (user == null) return '/welcome';
-        return user.isAdmin ? '/admin/kds' : '/menu';
+        if (!auth.isAuthenticated && !auth.isGuest) {
+          return '/welcome';
+        }
+        return auth.isOperator ? '/admin/kds' : '/menu';
+      }
+
+      if (auth.isHydrating) {
+        return null;
+      }
+
+      if (!auth.isAuthenticated && !auth.isGuest && loc != '/welcome') {
+        return '/welcome';
+      }
+
+      if (loc == '/welcome' && auth.isAuthenticated) {
+        return auth.isOperator ? '/admin/kds' : '/menu';
       }
 
       if (loc.startsWith('/admin')) {
-        if (user == null || !user.isAdmin) {
-          return '/welcome?admin=1';
+        if (!auth.isAuthenticated) {
+          return auth.isGuest ? '/menu' : '/welcome';
+        }
+        if (!auth.isOperator) {
+          return '/menu';
+        }
+        if (auth.role == UserRole.staff &&
+            (loc.startsWith('/admin/catalog') ||
+                loc.startsWith('/admin/analytics') ||
+                loc.startsWith('/admin/ops'))) {
+          return '/admin/kds';
         }
       }
 
       return null;
     },
-    routes: [
+    routes: <RouteBase>[
       GoRoute(
         path: '/welcome',
-        pageBuilder: (context, state) {
-          final isAdmin = state.uri.queryParameters['admin'] == '1';
+        pageBuilder: (BuildContext context, GoRouterState state) {
           return _buildEvaTransitionPage(
             key: state.pageKey,
-            child: WelcomeAuthScreen(initialAdminMode: isAdmin),
+            child: const WelcomeAuthScreen(),
           );
         },
       ),
       StatefulShellRoute.indexedStack(
-        pageBuilder: (context, state, navigationShell) {
-          return _buildEvaTransitionPage(
-            key: state.pageKey,
-            child: StudentShellScreen(navigationShell: navigationShell),
-          );
-        },
-        branches: [
+        pageBuilder:
+            (
+              BuildContext context,
+              GoRouterState state,
+              StatefulNavigationShell navigationShell,
+            ) {
+              return _buildEvaTransitionPage(
+                key: state.pageKey,
+                child: StudentShellScreen(navigationShell: navigationShell),
+              );
+            },
+        branches: <StatefulShellBranch>[
           StatefulShellBranch(
-            routes: [
+            routes: <RouteBase>[
               GoRoute(
                 path: '/menu',
-                builder: (context, state) => const StudentMenuView(),
+                builder: (BuildContext context, GoRouterState state) =>
+                    const StudentMenuView(),
               ),
             ],
           ),
           StatefulShellBranch(
-            routes: [
+            routes: <RouteBase>[
               GoRoute(
                 path: '/orders',
-                builder: (context, state) => StudentOrdersView(
-                  highlightedOrderId: state.uri.queryParameters['orderId'],
-                ),
+                builder: (BuildContext context, GoRouterState state) =>
+                    StudentOrdersView(
+                      highlightedOrderId: state.uri.queryParameters['orderId'],
+                    ),
               ),
             ],
           ),
           StatefulShellBranch(
-            routes: [
+            routes: <RouteBase>[
               GoRoute(
                 path: '/settings',
-                builder: (context, state) => const SharedSettingsView(),
+                builder: (BuildContext context, GoRouterState state) =>
+                    const SharedSettingsView(),
               ),
             ],
           ),
         ],
       ),
       StatefulShellRoute.indexedStack(
-        pageBuilder: (context, state, navigationShell) {
-          return _buildEvaTransitionPage(
-            key: state.pageKey,
-            child: AdminShellScreen(navigationShell: navigationShell),
-          );
-        },
-        branches: [
+        pageBuilder:
+            (
+              BuildContext context,
+              GoRouterState state,
+              StatefulNavigationShell navigationShell,
+            ) {
+              return _buildEvaTransitionPage(
+                key: state.pageKey,
+                child: AdminShellScreen(navigationShell: navigationShell),
+              );
+            },
+        branches: <StatefulShellBranch>[
           StatefulShellBranch(
-            routes: [
+            routes: <RouteBase>[
               GoRoute(
                 path: '/admin/kds',
-                builder: (context, state) => const AdminKdsView(),
+                builder: (BuildContext context, GoRouterState state) =>
+                    const AdminKdsView(),
               ),
             ],
           ),
           StatefulShellBranch(
-            routes: [
+            routes: <RouteBase>[
               GoRoute(
                 path: '/admin/catalog',
-                builder: (context, state) => const AdminCatalogStudioView(),
+                builder: (BuildContext context, GoRouterState state) =>
+                    const AdminCatalogStudioView(),
               ),
             ],
           ),
           StatefulShellBranch(
-            routes: [
+            routes: <RouteBase>[
               GoRoute(
                 path: '/admin/analytics',
-                builder: (context, state) => const AdminAnalyticsView(),
+                builder: (BuildContext context, GoRouterState state) =>
+                    const AdminAnalyticsView(),
               ),
             ],
           ),
           StatefulShellBranch(
-            routes: [
+            routes: <RouteBase>[
               GoRoute(
                 path: '/admin/ops',
-                builder: (context, state) => const AdminOpsWalletView(),
+                builder: (BuildContext context, GoRouterState state) =>
+                    const AdminOpsWalletView(),
               ),
             ],
           ),
           StatefulShellBranch(
-            routes: [
+            routes: <RouteBase>[
               GoRoute(
                 path: '/admin/settings',
-                builder: (context, state) => const SharedSettingsView(),
+                builder: (BuildContext context, GoRouterState state) =>
+                    const SharedSettingsView(),
               ),
             ],
           ),
@@ -187,28 +243,32 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     ],
   );
 
-  void consumePendingIfReady(UserProfile? user, String? pending) {
-    if (pending == null || pending.isEmpty || user == null) return;
-    if (user.isStudent) {
-      Future.microtask(
-        () => ref.read(pendingDeepLinkProvider.notifier).clear(),
+  void consumePendingIfReady(AuthState auth, String? pending) {
+    final user = auth.user;
+    if (pending == null || pending.isEmpty || user == null) {
+      return;
+    }
+    if (user.role == UserRole.student) {
+      unawaited(
+        Future<void>.microtask(
+          () => ref.read(pendingDeepLinkProvider.notifier).clear(),
+        ),
       );
       router.go(pending);
-    } else if (user.isAdmin) {
-      Future.microtask(
-        () => ref.read(pendingDeepLinkProvider.notifier).clear(),
+    } else if (user.isOperator) {
+      unawaited(
+        Future<void>.microtask(
+          () => ref.read(pendingDeepLinkProvider.notifier).clear(),
+        ),
       );
     }
   }
 
-  ref.listen<UserProfile?>(
-    canteenStoreProvider.select((s) => s.currentUser),
-    (_, next) {
-      authRefresh.value = next;
-      consumePendingIfReady(next, ref.read(pendingDeepLinkProvider));
-    },
-  );
-  ref.listen<String?>(pendingDeepLinkProvider, (_, next) {
+  ref.listen<AuthState>(authProvider, (AuthState? _, AuthState next) {
+    authRefresh.value = next;
+    consumePendingIfReady(next, ref.read(pendingDeepLinkProvider));
+  });
+  ref.listen<String?>(pendingDeepLinkProvider, (String? _, String? next) {
     consumePendingIfReady(authRefresh.value, next);
   });
   ref.onDispose(() {

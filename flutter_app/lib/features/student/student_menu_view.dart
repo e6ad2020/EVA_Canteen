@@ -6,10 +6,15 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/domain_models.dart';
-import '../../core/state/canteen_providers.dart';
+import '../../core/state/i18n_provider.dart';
 import '../../design_system/eva_theme.dart';
 import '../../design_system/widgets/eva_widgets.dart';
+import '../auth/state/auth_provider.dart';
+import '../catalog/state/catalog_provider.dart';
 import 'cart_checkout_sheet.dart';
+import 'state/cart_provider.dart';
+import 'state/student_orders_provider.dart';
+import 'student_wallet_history_sheet.dart';
 
 class StudentMenuView extends ConsumerStatefulWidget {
   const StudentMenuView({super.key});
@@ -147,16 +152,19 @@ class _StudentMenuViewState extends ConsumerState<StudentMenuView>
   GlobalKey _chipKeyFor(String? categoryKey) =>
       _chipKeys.putIfAbsent(categoryKey ?? '__all__', GlobalKey.new);
 
-  void _selectCategory(String? nextKey, List<CategoryItem> categories) {
-    if (_selectedCategoryKey == nextKey) return;
-    final orderedKeys = <String?>[null, ...categories.map((c) => c.key)];
+  void _selectCategory(String? nextId, List<CategoryItem> categories) {
+    if (_selectedCategoryKey == nextId) return;
+    final orderedKeys = <String?>[
+      null,
+      ...categories.map((CategoryItem c) => c.id),
+    ];
     final oldIdx = orderedKeys.indexOf(_selectedCategoryKey);
-    final newIdx = orderedKeys.indexOf(nextKey);
+    final newIdx = orderedKeys.indexOf(nextId);
     final logicalDir = newIdx >= oldIdx ? 1.0 : -1.0;
     final disableMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
     setState(() {
-      _selectedCategoryKey = nextKey;
+      _selectedCategoryKey = nextId;
       _categorySlideDir = logicalDir;
     });
 
@@ -170,7 +178,7 @@ class _StudentMenuViewState extends ConsumerState<StudentMenuView>
       if (!mounted || !_categoryScrollCtrl.hasClients) return;
       final position = _categoryScrollCtrl.position;
       if (position.maxScrollExtent <= 0) return;
-      final chipCtx = _chipKeyFor(nextKey).currentContext;
+      final chipCtx = _chipKeyFor(nextId).currentContext;
       final listBox =
           position.context.storageContext.findRenderObject() as RenderBox?;
       final chipBox = chipCtx?.findRenderObject() as RenderBox?;
@@ -206,41 +214,43 @@ class _StudentMenuViewState extends ConsumerState<StudentMenuView>
   Widget build(BuildContext context) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
+    final user = ref.watch(authProvider.select((AuthState a) => a.user));
     final (
-      user,
       visibleCategories,
       rawProducts,
       bundles,
-      activeOrder,
       walletEnabled,
       isCanteenOpen,
     ) = ref.watch(
-      canteenStoreProvider.select(
-        (s) => (
-          s.currentUser,
-          s.studentCategories,
+      catalogProvider.select(
+        (CatalogState s) => (
+          s.activeCategories,
           s.orderedProductsForCategory(_selectedCategoryKey),
           s.bundles,
-          s.activeStudentOrder,
-          s.paymentMethods.wallet,
-          s.isCanteenOpen,
+          s.settings.paymentMethods.wallet,
+          s.settings.canteenOpen,
         ),
       ),
     );
-    final cartSummary = ref.watch(cartPricingProvider);
+    final activeOrder = ref.watch(
+      studentOrdersProvider.select(
+        (StudentOrdersState s) => s.liveOrders.firstOrNull,
+      ),
+    );
+    final cartSummary = ref.watch(cartProvider);
 
     final filteredProducts = _searchQuery.trim().isEmpty
         ? rawProducts
         : rawProducts
               .where(
-                (p) =>
+                (ProductItem p) =>
                     i18n.matchesBilingualQuery(p.nameKey, _searchQuery) ||
                     i18n.matchesBilingualQuery(p.descriptionKey, _searchQuery),
               )
               .toList(growable: false);
 
     final activeBundles = bundles
-        .where((b) => b.active)
+        .where((BundleItem b) => b.isActive)
         .toList(growable: false);
     final showCombos =
         _searchQuery.trim().isEmpty &&
@@ -259,10 +269,10 @@ class _StudentMenuViewState extends ConsumerState<StudentMenuView>
     final activeSlotSlides =
         visualDir >= 0 ? _slotSlidesRight : _slotSlidesLeft;
 
-    final isGuest = user == null || user.role == UserRole.guest;
+    final isGuest = user == null;
     final showWalletInHeader =
         !isGuest &&
-        user.role == UserRole.student &&
+        user.isStudent &&
         walletEnabled;
     final bottomSafe = MediaQuery.paddingOf(context).bottom;
 
@@ -311,27 +321,42 @@ class _StudentMenuViewState extends ConsumerState<StudentMenuView>
                       ),
                       const SizedBox(height: 1),
                       if (showWalletInHeader)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.account_balance_wallet_outlined,
-                              size: 12.5,
-                              color: tokens.brandPrimary,
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () {
+                            StudentWalletHistorySheet.show(context).ignore();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.account_balance_wallet_outlined,
+                                  size: 12.5,
+                                  color: tokens.brandPrimary,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: EvaAnimatedCounterText(
+                                    text: i18n.formatPrice(user.balance),
+                                    numericValue: user.balance,
+                                    style: Theme.of(context).textTheme.labelSmall
+                                        ?.copyWith(
+                                          color: tokens.brandPrimary,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                  ),
+                                ),
+                                const SizedBox(width: 3),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 13,
+                                  color: tokens.brandPrimary,
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: EvaAnimatedCounterText(
-                                text: i18n.formatPrice(user.balance),
-                                numericValue: user.balance,
-                                style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(
-                                      color: tokens.brandPrimary,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                              ),
-                            ),
-                          ],
+                          ),
                         )
                       else
                         Text(
@@ -503,8 +528,8 @@ class _StudentMenuViewState extends ConsumerState<StudentMenuView>
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: Text(
-                                      i18n.t('active_order_pill', {
-                                        'num': activeOrder.pickupNumber,
+                                      i18n.t('active_order_pill', <String, String>{
+                                        'num': activeOrder.orderNumber,
                                         'status': i18n.t(
                                           'status_${activeOrder.status.name}',
                                         ),
@@ -674,11 +699,11 @@ class _StudentMenuViewState extends ConsumerState<StudentMenuView>
                                 for (final cat in visibleCategories) ...[
                                   const SizedBox(width: 8),
                                   _CategoryFilterChip(
-                                    key: _chipKeyFor(cat.key),
+                                    key: _chipKeyFor(cat.id),
                                     label: i18n.t(cat.nameKey),
-                                    selected: _selectedCategoryKey == cat.key,
+                                    selected: _selectedCategoryKey == cat.id,
                                     onTap: () => _selectCategory(
-                                      cat.key,
+                                      cat.id,
                                       visibleCategories,
                                     ),
                                   ),
@@ -898,14 +923,14 @@ class _StudentMenuViewState extends ConsumerState<StudentMenuView>
 class _SmartBundleCard extends ConsumerWidget {
   const _SmartBundleCard({super.key, required this.bundle});
 
-  final BundleOffer bundle;
+  final BundleItem bundle;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
     final productsById = ref.watch(
-      canteenStoreProvider.select((s) => s.productsById),
+      catalogProvider.select((CatalogState s) => s.productsById),
     );
 
     final resolvedItems = <ProductItem>[];
@@ -945,10 +970,8 @@ class _SmartBundleCard extends ConsumerWidget {
                     child: EvaStatusBadge(
                       label: bundle.isSuggestion
                           ? i18n.t('meal_ideas_badge')
-                          : i18n.t('discount_badge', {
-                              'percent': bundle.discountPercent
-                                  .toInt()
-                                  .toString(),
+                          : i18n.t('discount_badge', <String, String>{
+                              'percent': bundle.discountPercent.toString(),
                             }),
                       background: bundle.isSuggestion
                           ? tokens.brandSoftBg
@@ -971,7 +994,7 @@ class _SmartBundleCard extends ConsumerWidget {
                               width: 28,
                               height: 28,
                               child: EvaProductImage(
-                                imageUrl: item.image,
+                                imageUrl: item.imageUrl,
                                 borderRadius: 8,
                               ),
                             ),
@@ -1184,7 +1207,9 @@ class _MenuProductCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
-    final qtyInCart = ref.watch(cartProvider.select((m) => m[product.id] ?? 0));
+    final qtyInCart = ref.watch(
+      cartProvider.select((CartState c) => c.quantityOf(product.id)),
+    );
     final cartNotifier = ref.read(cartProvider.notifier);
 
     return RepaintBoundary(
@@ -1212,7 +1237,7 @@ class _MenuProductCard extends ConsumerWidget {
                             height: isCompactGrid ? 108 : 122,
                             width: double.infinity,
                             child: EvaProductImage(
-                              imageUrl: product.image,
+                              imageUrl: product.imageUrl,
                               borderRadius: 13,
                             ),
                           ),
@@ -1344,9 +1369,11 @@ class _ItemDetailBottomSheet extends ConsumerWidget {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
     final product = ref.watch(
-      canteenStoreProvider.select((s) => s.productsById[productId]),
+      catalogProvider.select((CatalogState s) => s.productById(productId)),
     );
-    final qtyInCart = ref.watch(cartProvider.select((m) => m[productId] ?? 0));
+    final qtyInCart = ref.watch(
+      cartProvider.select((CartState c) => c.quantityOf(productId)),
+    );
     final cartNotifier = ref.read(cartProvider.notifier);
 
     if (product == null) return const SizedBox.shrink();
@@ -1372,7 +1399,7 @@ class _ItemDetailBottomSheet extends ConsumerWidget {
           const SizedBox(height: 16),
           SizedBox(
             height: 210,
-            child: EvaProductImage(imageUrl: product.image, borderRadius: 16),
+            child: EvaProductImage(imageUrl: product.imageUrl, borderRadius: 16),
           ),
           const SizedBox(height: 16),
           Row(

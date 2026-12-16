@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,9 +8,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/localization/eva_i18n.dart';
 import '../../core/models/domain_models.dart';
-import '../../core/state/canteen_providers.dart';
+import '../../core/network/api_error.dart';
+import '../../core/state/i18n_provider.dart';
+import '../../core/state/ui_notice_provider.dart';
 import '../../design_system/eva_theme.dart';
 import '../../design_system/widgets/eva_widgets.dart';
+import '../catalog/state/catalog_provider.dart';
+import 'state/admin_wallets_provider.dart';
 
 class AdminOpsWalletView extends ConsumerStatefulWidget {
   const AdminOpsWalletView({super.key});
@@ -31,15 +36,13 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
   @override
   void initState() {
     super.initState();
-    final i18n = ref.read(i18nProvider);
+    final settings = ref.read(catalogProvider).settings;
     _currEnCtrl = TextEditingController(
-      text: i18n.rawForLang('currency_symbol', 'en').isNotEmpty
-          ? i18n.rawForLang('currency_symbol', 'en')
-          : 'L.E',
+      text: settings.currencySymbol.isNotEmpty ? settings.currencySymbol : 'EGP',
     );
     _currArCtrl = TextEditingController(
-      text: i18n.rawForLang('currency_symbol', 'ar').isNotEmpty
-          ? i18n.rawForLang('currency_symbol', 'ar')
+      text: settings.currencySymbolAr.isNotEmpty
+          ? settings.currencySymbolAr
           : 'ج.م',
     );
 
@@ -54,10 +57,12 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
     final safePage = page < 0 ? 0 : page;
     final query = (queryOverride ?? _walletQuery).trim();
     setState(() => _walletPage = safePage);
-    ref.read(canteenStoreProvider.notifier).requestWallets(
-      query: query,
-      limit: _walletPageSize,
-      offset: safePage * _walletPageSize,
+    unawaited(
+      ref.read(adminWalletsProvider.notifier).loadPage(
+        query: query,
+        limit: _walletPageSize,
+        offset: safePage * _walletPageSize,
+      ),
     );
   }
 
@@ -68,6 +73,33 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
     _currEnCtrl.dispose();
     _currArCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _applySettingsUpdate({
+    bool? canteenOpen,
+    PaymentMethodsConfig? paymentMethods,
+    String? currencySymbol,
+    String? currencySymbolAr,
+    String? successMessage,
+  }) async {
+    final i18n = ref.read(i18nProvider);
+    try {
+      await ref.read(catalogProvider.notifier).updateSettings(
+        canteenOpen: canteenOpen,
+        paymentMethods: paymentMethods,
+        currencySymbol: currencySymbol,
+        currencySymbolAr: currencySymbolAr,
+      );
+      if (successMessage != null && mounted) {
+        ref.read(uiNoticeProvider.notifier).show(successMessage);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ref.read(uiNoticeProvider.notifier).show(
+        localizeApiError(error, i18n),
+        isError: true,
+      );
+    }
   }
 
   void _togglePaymentMethod(
@@ -86,22 +118,25 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
       return;
     }
     HapticFeedback.selectionClick();
-    ref.read(canteenStoreProvider.notifier).updatePaymentMethods(next);
+    unawaited(_applySettingsUpdate(paymentMethods: next));
   }
 
   Future<void> _openWalletAdjustDialog(
     BuildContext context, {
-    required WalletUserSummary user,
-    required String initialMode,
+    required AdminWalletUserSummary user,
+    required WalletAdjustMode initialMode,
   }) async {
     final i18n = ref.read(i18nProvider);
-    String mode = initialMode;
+    final tokens = EvaTokens.of(context);
+    WalletAdjustMode mode = initialMode;
     final amountCtrl = TextEditingController(text: '50');
     final reasonCtrl = TextEditingController(
-      text: initialMode == 'add'
+      text: initialMode == WalletAdjustMode.credit
           ? 'Cash top-up at counter'
           : 'Manual balance adjustment',
     );
+    bool isSubmitting = false;
+    String? dialogError;
 
     await showDialog<void>(
       context: context,
@@ -126,25 +161,29 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
-                    child: SegmentedButton<String>(
+                    child: SegmentedButton<WalletAdjustMode>(
                       showSelectedIcon: false,
                       segments: [
                         ButtonSegment(
-                          value: 'add',
+                          value: WalletAdjustMode.credit,
                           label: Text(i18n.t('wallet_add')),
                         ),
                         ButtonSegment(
-                          value: 'deduct',
+                          value: WalletAdjustMode.deduct,
                           label: Text(i18n.t('wallet_deduct')),
                         ),
                         ButtonSegment(
-                          value: 'set',
+                          value: WalletAdjustMode.set,
                           label: Text(i18n.t('wallet_set')),
                         ),
                       ],
                       selected: {mode},
-                      onSelectionChanged: (s) =>
-                          setDialogState(() => mode = s.first),
+                      onSelectionChanged: isSubmitting
+                          ? null
+                          : (s) => setDialogState(() {
+                              mode = s.first;
+                              dialogError = null;
+                            }),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -155,13 +194,16 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
                       for (final preset in const [20, 50, 100, 200])
                         ActionChip(
                           label: Text('$preset ${i18n.currencySymbol}'),
-                          onPressed: () => amountCtrl.text = '$preset',
+                          onPressed: isSubmitting
+                              ? null
+                              : () => amountCtrl.text = '$preset',
                         ),
                     ],
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: amountCtrl,
+                    enabled: !isSubmitting,
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
@@ -172,35 +214,82 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: reasonCtrl,
+                    enabled: !isSubmitting,
                     decoration: InputDecoration(
                       labelText: i18n.isRtl
                           ? 'ملاحظة / السبب'
                           : 'Reason / Note',
                     ),
                   ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      dialogError!,
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: tokens.statusClosedFg,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
+              onPressed: isSubmitting ? null : () => Navigator.of(ctx).pop(),
               child: Text(i18n.t('cancel_cta')),
             ),
             FilledButton(
-              onPressed: () {
-                final val = double.tryParse(amountCtrl.text.trim());
-                if (val == null || val < 0) return;
-                HapticFeedback.mediumImpact();
-                ref.read(canteenStoreProvider.notifier).adjustStudentWallet(
-                  email: user.email,
-                  mode: mode,
-                  amount: val,
-                  reason: reasonCtrl.text.trim(),
-                );
-                Navigator.of(ctx).pop();
-              },
-              child: Text(i18n.t('save_cta')),
+              onPressed: isSubmitting
+                  ? null
+                  : () async {
+                      final val = double.tryParse(amountCtrl.text.trim());
+                      if (val == null ||
+                          val < 0 ||
+                          (mode != WalletAdjustMode.set && val <= 0)) {
+                        setDialogState(() {
+                          dialogError = i18n.isRtl
+                              ? 'يرجى إدخال مبلغ صالح.'
+                              : 'Please enter a valid amount.';
+                        });
+                        return;
+                      }
+                      setDialogState(() {
+                        isSubmitting = true;
+                        dialogError = null;
+                      });
+                      unawaited(HapticFeedback.mediumImpact());
+                      try {
+                        await ref.read(adminWalletsProvider.notifier).adjustWallet(
+                          userId: user.id,
+                          mode: mode,
+                          amountMinor: toMinorUnits(val),
+                          reason: reasonCtrl.text.trim(),
+                        );
+                        if (ctx.mounted) {
+                          Navigator.of(ctx).pop();
+                        }
+                        if (mounted) {
+                          ref.read(uiNoticeProvider.notifier).show(
+                            i18n.t('save_cta'),
+                          );
+                        }
+                      } catch (error) {
+                        if (ctx.mounted) {
+                          setDialogState(() {
+                            isSubmitting = false;
+                            dialogError = localizeApiError(error, i18n);
+                          });
+                        }
+                      }
+                    },
+              child: isSubmitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(i18n.t('save_cta')),
             ),
           ],
         ),
@@ -210,10 +299,21 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
 
   Future<void> _showExportDialog(BuildContext context) async {
     final i18n = ref.read(i18nProvider);
-    final jsonText = ref
-        .read(canteenStoreProvider.notifier)
-        .exportCatalogConfigJson();
+    late final String jsonText;
+    try {
+      final payload = await ref.read(catalogProvider.notifier).exportConfig();
+      jsonText = const JsonEncoder.withIndent('  ').convert(payload);
+    } catch (error) {
+      if (mounted) {
+        ref.read(uiNoticeProvider.notifier).show(
+          localizeApiError(error, i18n),
+          isError: true,
+        );
+      }
+      return;
+    }
 
+    if (!context.mounted) return;
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -236,7 +336,7 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
           ),
           FilledButton.icon(
             onPressed: () {
-              Clipboard.setData(ClipboardData(text: jsonText));
+              unawaited(Clipboard.setData(ClipboardData(text: jsonText)));
               Navigator.of(ctx).pop();
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('Catalog JSON copied!')),
@@ -255,93 +355,171 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
     final tokens = EvaTokens.of(context);
     final pasteCtrl = TextEditingController();
     String? err;
+    ConfigImportResult? dryRunPreview;
+    bool isRunning = false;
+
+    Map<String, Object?>? parsePayload() {
+      try {
+        final decoded = jsonDecode(pasteCtrl.text.trim());
+        if (decoded is! Map<Object?, Object?>) {
+          return null;
+        }
+        return <String, Object?>{
+          for (final entry in decoded.entries)
+            if (entry.key != null) entry.key.toString(): entry.value,
+        };
+      } catch (_) {
+        return null;
+      }
+    }
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(i18n.t('catalog_backup_title')),
-          content: SizedBox(
-            width: 560,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    i18n.isRtl
-                        ? 'الصق ملف JSON المصدّر سابقاً لاستبدال وتحديث الفئات والمنتجات:'
-                        : 'Paste a previously exported catalog JSON payload to replace categories and products:',
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    height: 220,
-                    child: TextField(
-                      controller: pasteCtrl,
-                      maxLines: null,
-                      expands: true,
-                      textDirection: TextDirection.ltr,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                      ),
-                      decoration: const InputDecoration(
-                        hintText: '{ "categories": [...], "products": [...] }',
+        builder: (ctx, setDialogState) {
+          Future<void> runImport({required bool dryRun}) async {
+            if (isRunning) return;
+            final payload = parsePayload();
+            if (payload == null) {
+              setDialogState(() {
+                dryRunPreview = null;
+                err = i18n.isRtl
+                    ? 'ملف JSON غير صالح.'
+                    : 'Invalid JSON payload.';
+              });
+              return;
+            }
+            setDialogState(() {
+              isRunning = true;
+              err = null;
+            });
+            try {
+              final result = await ref
+                  .read(catalogProvider.notifier)
+                  .importConfig(payload: payload, dryRun: dryRun);
+              if (!ctx.mounted) return;
+              if (dryRun) {
+                setDialogState(() {
+                  isRunning = false;
+                  dryRunPreview = result;
+                });
+              } else {
+                Navigator.of(ctx).pop();
+                if (mounted) {
+                  ref.read(uiNoticeProvider.notifier).show(
+                    'Catalog imported (v${result.catalogVersion}: '
+                    '${result.categoriesCount} categories, '
+                    '${result.productsCount} products, '
+                    '${result.bundlesCount} bundles).',
+                  );
+                }
+              }
+            } catch (error) {
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                isRunning = false;
+                dryRunPreview = null;
+                err = localizeApiError(error, i18n);
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: Text(i18n.t('catalog_backup_title')),
+            content: SizedBox(
+              width: 560,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      i18n.isRtl
+                          ? 'الصق ملف JSON المصدّر سابقاً للمعاينة أو الاستيراد:'
+                          : 'Paste a previously exported catalog JSON payload to validate (dry-run) or apply:',
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 220,
+                      child: TextField(
+                        controller: pasteCtrl,
+                        enabled: !isRunning,
+                        maxLines: null,
+                        expands: true,
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                        ),
+                        decoration: const InputDecoration(
+                          hintText:
+                              '{ "categories": [...], "products": [...], "bundles": [...] }',
+                        ),
                       ),
                     ),
-                  ),
-                  if (err != null) ...[
-                    const SizedBox(height: 8),
-                    Text(err!, style: TextStyle(color: tokens.statusClosedFg)),
+                    if (dryRunPreview != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: tokens.statusDeliveredBg,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          i18n.isRtl
+                              ? 'معاينة ناجحة: ${dryRunPreview!.categoriesCount} فئات، '
+                                  '${dryRunPreview!.productsCount} منتجات، '
+                                  '${dryRunPreview!.bundlesCount} عروض.'
+                              : 'Dry-run valid: ${dryRunPreview!.categoriesCount} categories, '
+                                  '${dryRunPreview!.productsCount} products, '
+                                  '${dryRunPreview!.bundlesCount} bundles, '
+                                  '${dryRunPreview!.translationsCount} translations.',
+                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                            color: tokens.statusDeliveredFg,
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (err != null) ...[
+                      const SizedBox(height: 8),
+                      Text(err!, style: TextStyle(color: tokens.statusClosedFg)),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(i18n.t('cancel_cta')),
-            ),
-            FilledButton.icon(
-              onPressed: () {
-                final ok = ref
-                    .read(canteenStoreProvider.notifier)
-                    .importCatalogConfigJson(pasteCtrl.text);
-                if (!ok) {
-                  setDialogState(
-                    () => err =
-                        'Invalid JSON schema (requires categories & products arrays).',
-                  );
-                  return;
-                }
-                Navigator.of(ctx).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Catalog configuration imported!'),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.upload_file_rounded, size: 17),
-              label: const Text('Import & Apply'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: isRunning ? null : () => Navigator.of(ctx).pop(),
+                child: Text(i18n.t('cancel_cta')),
+              ),
+              OutlinedButton.icon(
+                onPressed: isRunning ? null : () => runImport(dryRun: true),
+                icon: const Icon(Icons.fact_check_outlined, size: 17),
+                label: Text(i18n.isRtl ? 'فحص تجريبي' : 'Dry Run'),
+              ),
+              FilledButton.icon(
+                onPressed: isRunning ? null : () => runImport(dryRun: false),
+                icon: const Icon(Icons.upload_file_rounded, size: 17),
+                label: Text(i18n.isRtl ? 'تطبيق الاستيراد' : 'Import & Apply'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
   void _saveCurrency(EvaTranslator i18n) {
     HapticFeedback.selectionClick();
-    ref
-        .read(canteenStoreProvider.notifier)
-        .updateCurrency(
-          enSymbol: _currEnCtrl.text,
-          arSymbol: _currArCtrl.text,
-        );
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(i18n.t('save_cta'))),
+    unawaited(
+      _applySettingsUpdate(
+        currencySymbol: _currEnCtrl.text.trim(),
+        currencySymbolAr: _currArCtrl.text.trim(),
+        successMessage: i18n.t('save_cta'),
+      ),
     );
   }
 
@@ -351,11 +529,13 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
   Widget build(BuildContext context) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
-    final (isCanteenOpen, paymentMethods, wallets) = ref.watch(
-      canteenStoreProvider.select(
-        (s) => (s.isCanteenOpen, s.paymentMethods, s.walletsSnapshot),
+    final (isCanteenOpen, paymentMethods) = ref.watch(
+      catalogProvider.select(
+        (s) => (s.settings.canteenOpen, s.settings.paymentMethods),
       ),
     );
+    final walletsState = ref.watch(adminWalletsProvider);
+    final wallets = walletsState.page;
     final totalMatched = wallets.totalUsers;
     final totalAccounts = wallets.totalAccounts > 0
         ? wallets.totalAccounts
@@ -559,12 +739,13 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
                                       user: u,
                                       i18n: i18n,
                                       tokens: tokens,
-                                      onAdjust: (mode) =>
-                                          _openWalletAdjustDialog(
-                                            context,
-                                            user: u,
-                                            initialMode: mode,
-                                          ),
+                                      onAdjust: (mode) => unawaited(
+                                        _openWalletAdjustDialog(
+                                          context,
+                                          user: u,
+                                          initialMode: mode,
+                                        ),
+                                      ),
                                     ),
                                   ),
 
@@ -663,7 +844,7 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: Text(
-                                            '${tx.email} — ${tx.reason}',
+                                            '${tx.userEmail ?? ''} — ${tx.reason}',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: Theme.of(
@@ -674,7 +855,9 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
                                         const SizedBox(width: 8),
                                         Text(
                                           _txDateFmt.format(
-                                            tx.timestamp.toLocal(),
+                                            (tx.createdDateTime ??
+                                                    DateTime.now())
+                                                .toLocal(),
                                           ),
                                           style: Theme.of(
                                             context,
@@ -795,7 +978,8 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
                                 runSpacing: 10,
                                 children: [
                                   OutlinedButton.icon(
-                                    onPressed: () => _showExportDialog(context),
+                                    onPressed: () =>
+                                        unawaited(_showExportDialog(context)),
                                     icon: const Icon(
                                       Icons.download_rounded,
                                       size: 18,
@@ -807,7 +991,8 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
                                     ),
                                   ),
                                   OutlinedButton.icon(
-                                    onPressed: () => _showImportDialog(context),
+                                    onPressed: () =>
+                                        unawaited(_showImportDialog(context)),
                                     icon: const Icon(
                                       Icons.upload_file_rounded,
                                       size: 18,
@@ -856,7 +1041,7 @@ class _AdminOpsWalletViewState extends ConsumerState<AdminOpsWalletView> {
                 value: isCanteenOpen,
                 onChanged: (val) {
                   HapticFeedback.mediumImpact();
-                  ref.read(canteenStoreProvider.notifier).setCanteenOpen(val);
+                  unawaited(_applySettingsUpdate(canteenOpen: val));
                 },
               ),
             ],
@@ -949,10 +1134,10 @@ class _CustomerWalletRow extends StatelessWidget {
     required this.onAdjust,
   });
 
-  final WalletUserSummary user;
+  final AdminWalletUserSummary user;
   final EvaTranslator i18n;
   final EvaTokens tokens;
-  final void Function(String mode) onAdjust;
+  final void Function(WalletAdjustMode mode) onAdjust;
 
   @override
   Widget build(BuildContext context) {
@@ -1018,7 +1203,7 @@ class _CustomerWalletRow extends StatelessWidget {
                 balancePill,
                 const SizedBox(width: 8),
                 FilledButton.tonal(
-                  onPressed: () => onAdjust('add'),
+                  onPressed: () => onAdjust(WalletAdjustMode.credit),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(0, 38),
                     padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -1027,7 +1212,7 @@ class _CustomerWalletRow extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton(
-                  onPressed: () => onAdjust('deduct'),
+                  onPressed: () => onAdjust(WalletAdjustMode.deduct),
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 38),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1036,7 +1221,7 @@ class _CustomerWalletRow extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 OutlinedButton(
-                  onPressed: () => onAdjust('set'),
+                  onPressed: () => onAdjust(WalletAdjustMode.set),
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 38),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1064,7 +1249,7 @@ class _CustomerWalletRow extends StatelessWidget {
                 children: [
                   Expanded(
                     child: FilledButton.tonal(
-                      onPressed: () => onAdjust('add'),
+                      onPressed: () => onAdjust(WalletAdjustMode.credit),
                       style: FilledButton.styleFrom(
                         minimumSize: const Size(0, 38),
                         padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1079,7 +1264,7 @@ class _CustomerWalletRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: () => onAdjust('deduct'),
+                      onPressed: () => onAdjust(WalletAdjustMode.deduct),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(0, 38),
                         padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1093,7 +1278,7 @@ class _CustomerWalletRow extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton(
-                    onPressed: () => onAdjust('set'),
+                    onPressed: () => onAdjust(WalletAdjustMode.set),
                     style: OutlinedButton.styleFrom(
                       minimumSize: const Size(0, 38),
                       padding: const EdgeInsets.symmetric(horizontal: 12),
