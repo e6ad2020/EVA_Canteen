@@ -1,10 +1,5 @@
-# Render Blueprint for EVA Canteen Backend (HTTP + WebSocket + SQLite)
+# Render Blueprint for EVA Canteen API (Node.js 22 + Fastify + WebSocket + Supabase PostgreSQL & Storage)
 # Docs: https://render.com/docs/blueprint-spec
-#
-# NOTE: On the Free plan, Render does not support Persistent Disks and spins down
-# after 15 minutes of inactivity (local SQLite resets on sleep/redeploy).
-# For permanent storage & zero sleep, upgrade to `plan: starter` and uncomment
-# the `disk` + `DB_PATH` / `UPLOADS_DIR` lines below.
 
 services:
   - type: web
@@ -12,27 +7,50 @@ services:
     runtime: node
     plan: free
     branch: flutter-v2
-    buildCommand: npm install
+    rootDir: backend
+    buildCommand: npm ci && npm run build
     startCommand: npm start
-    healthCheckPath: /api/health
-    # disk:
-    #   name: eva-canteen-data
-    #   mountPath: /var/data
-    #   sizeGB: 1
+    healthCheckPath: /api/v1/health/live
     envVars:
       - key: NODE_ENV
         value: production
-      - key: ADMIN_EMAIL
-        value: admin@canteen.app
-      - key: ADMIN_PASSWORD
+      - key: LOG_LEVEL
+        value: info
+      - key: TRUST_PROXY
+        value: 'true'
+      - key: ENABLE_SWAGGER
+        value: 'false'
+      - key: DATABASE_URL
         sync: false
-      - key: JWT_SECRET
+      - key: DIRECT_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: require
+      - key: JWT_ACCESS_SECRET
         generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_TTL
+        value: 15m
+      - key: JWT_REFRESH_TTL_DAYS
+        value: '30'
+      - key: CORS_ORIGINS
+        sync: false
+      - key: CANTEEN_TIMEZONE
+        value: Africa/Cairo
+      - key: MEDIA_STORAGE_DRIVER
+        value: supabase
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: product-images
       - key: FIREBASE_SERVICE_ACCOUNT_B64
         sync: false
       - key: PUBLIC_APP_URL
         sync: false
-      # - key: DB_PATH
-      #   value: /var/data/canteen.db
-      # - key: UPLOADS_DIR
-      #   value: /var/data/uploads
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        value: admin@canteen.app
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false

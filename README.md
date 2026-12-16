@@ -1,6 +1,6 @@
 <div align="center">
 
-  <img src="assets/logo.png" alt="EVA Canteen Logo" width="160" />
+  <img src="flutter_app/assets/images/logo.png" alt="EVA Canteen Logo" width="160" />
 
   <h1>EVA Canteen</h1>
 

@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: eva-canteen-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: eva_canteen
+      POSTGRES_USER: eva
+      POSTGRES_PASSWORD: eva_dev_password
+    ports:
+      - '5432:5432'
+    volumes:
+      - eva_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U eva -d eva_canteen']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: eva-canteen-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      PORT: 8080
+      LOG_LEVEL: debug
+      TRUST_PROXY: 'false'
+      ENABLE_SWAGGER: 'true'
+      DATABASE_URL: postgresql://eva:eva_dev_password@postgres:5432/eva_canteen
+      DATABASE_SSL: disable
+      JWT_ACCESS_SECRET: change-me-local-dev-access-secret-at-least-32-chars
+      JWT_REFRESH_SECRET: change-me-local-dev-refresh-secret-at-least-32-chars
+      JWT_ACCESS_TTL: 15m
+      JWT_REFRESH_TTL_DAYS: 30
+      CORS_ORIGINS: http://localhost:3000,http://localhost:8080
+      CANTEEN_TIMEZONE: Africa/Cairo
+      MEDIA_STORAGE_DRIVER: local
+      LOCAL_UPLOADS_DIR: /app/uploads
+      BOOTSTRAP_ADMIN_EMAIL: admin@canteen.app
+      BOOTSTRAP_ADMIN_PASSWORD: change-me-admin-password
+    ports:
+      - '8080:8080'
+    volumes:
+      - eva_uploads:/app/uploads
+
+volumes:
+  eva_pgdata:
+  eva_uploads:

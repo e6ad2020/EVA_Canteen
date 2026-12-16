@@ -1,37 +1,26 @@
 {
   "name": "eva-canteen",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "license": "GPL-3.0-or-later",
   "engines": {
-    "node": ">=22.13.0 <25.0.0"
+    "node": ">=22.0.0 <25.0.0"
   },
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js",
-    "start:web-flutter": "npm run build:flutter && node server.js --web-flutter",
-    "serve:web-flutter": "node server.js --web-flutter",
-    "start:old-web": "node server.js --old-web",
-    "old-web": "node server.js --old-web",
-    "check": "node --check server.js && node --check script.js && node --check database.js && node --check push_service.js && node --check password_hash.js && node --check db_cli.js && node --check hash_tool.js",
-    "verify": "node verification/verify_backend_v1_1.js",
+    "dev": "npm --prefix backend run dev",
+    "build": "npm --prefix backend run build",
+    "start": "npm --prefix backend run start",
+    "lint": "npm --prefix backend run lint",
+    "format:check": "npm --prefix backend run format:check",
+    "typecheck": "npm --prefix backend run typecheck",
+    "test": "npm --prefix backend run test",
+    "test:coverage": "npm --prefix backend run test:coverage",
+    "db:generate": "npm --prefix backend run db:generate",
+    "db:migrate": "npm --prefix backend run db:migrate",
+    "db:seed": "npm --prefix backend run db:seed",
+    "openapi:export": "npm --prefix backend run openapi:export",
+    "test:flutter": "cd flutter_app && flutter analyze && flutter test",
     "build:flutter": "cd flutter_app && flutter build web --wasm --no-web-resources-cdn",
-    "build:android": "cd flutter_app && flutter build apk --release --target-platform android-arm64 --split-per-abi",
-    "test:flutter": "cd flutter_app && flutter test && flutter analyze",
-    "db:cli": "node db_cli.js",
-    "hash": "node hash_tool.js"
-  },
-  "dependencies": {
-    "express": "^5.1.0",
-    "firebase-admin": "^14.5.1",
-    "jsonwebtoken": "^9.0.2",
-    "open": "^11.0.0",
-    "selfsigned": "^2.4.1",
-    "uuid": "^11.1.0",
-    "ws": "^8.18.1"
-  },
-  "optionalDependencies": {
-    "bcrypt": "^6.0.0",
-    "better-sqlite3": "^12.6.2"
+    "build:android": "cd flutter_app && flutter build apk --release --target-platform android-arm64 --split-per-abi"
   }
 }
