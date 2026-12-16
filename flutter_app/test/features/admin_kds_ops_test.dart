@@ -2,6 +2,7 @@ import 'package:eva_canteen/app/app_router.dart';
 import 'package:eva_canteen/core/localization/eva_i18n.dart';
 import 'package:eva_canteen/core/models/domain_models.dart';
 import 'package:eva_canteen/core/storage/token_storage.dart';
+import 'package:eva_canteen/features/admin/admin_kds_view.dart';
 import 'package:eva_canteen/features/admin/state/admin_kds_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -219,5 +220,30 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    test('formatKdsElapsedDuration formats sub-hour as M:SS and 1h+ as H:MM:SS', () {
+      expect(formatKdsElapsedDuration(const Duration(seconds: -5)), '0:00');
+      expect(formatKdsElapsedDuration(Duration.zero), '0:00');
+      expect(formatKdsElapsedDuration(const Duration(seconds: 9)), '0:09');
+      expect(
+        formatKdsElapsedDuration(const Duration(minutes: 2, seconds: 22)),
+        '2:22',
+      );
+      expect(
+        formatKdsElapsedDuration(const Duration(minutes: 59, seconds: 59)),
+        '59:59',
+      );
+      expect(formatKdsElapsedDuration(const Duration(hours: 1)), '1:00:00');
+      expect(
+        formatKdsElapsedDuration(const Duration(minutes: 399, seconds: 21)),
+        '6:39:21',
+      );
+      expect(
+        formatKdsElapsedDuration(
+          const Duration(hours: 25, minutes: 4, seconds: 7),
+        ),
+        '25:04:07',
+      );
+    });
   });
 }

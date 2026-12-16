@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/localization/eva_i18n.dart';
@@ -665,6 +665,19 @@ class _KdsStageColumn extends StatelessWidget {
   }
 }
 
+String formatKdsElapsedDuration(Duration duration) {
+  final safeSecs = duration.isNegative ? 0 : duration.inSeconds;
+  final hours = safeSecs ~/ 3600;
+  final mins = (safeSecs % 3600) ~/ 60;
+  final secs = safeSecs % 60;
+  final secsPadded = secs.toString().padLeft(2, '0');
+  if (hours > 0) {
+    final minsPadded = mins.toString().padLeft(2, '0');
+    return '$hours:$minsPadded:$secsPadded';
+  }
+  return '$mins:$secsPadded';
+}
+
 class _KdsElapsedTimerPill extends StatelessWidget {
   const _KdsElapsedTimerPill({
     required this.orderTimestamp,
@@ -673,13 +686,6 @@ class _KdsElapsedTimerPill extends StatelessWidget {
 
   final DateTime orderTimestamp;
   final ValueNotifier<DateTime> nowNotifier;
-
-  String _formatElapsed(Duration d) {
-    final safeSecs = d.isNegative ? 0 : d.inSeconds;
-    final mins = safeSecs ~/ 60;
-    final secs = safeSecs % 60;
-    return '$mins:${secs.toString().padLeft(2, '0')}';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -705,7 +711,8 @@ class _KdsElapsedTimerPill extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               Text(
-                _formatElapsed(elapsed),
+                formatKdsElapsedDuration(elapsed),
+                textDirection: TextDirection.ltr,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: isOverdue ? tokens.statusClosedFg : tokens.textPrimary,
                   fontWeight: FontWeight.w700,
