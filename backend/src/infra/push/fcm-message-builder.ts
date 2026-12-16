@@ -23,12 +23,16 @@ export function extractPickupNumber(orderNumber: string, pickupSequence?: number
     Number.isInteger(pickupSequence) &&
     pickupSequence > 0
   ) {
-    return `#${String(pickupSequence)}`;
+    return `#${String(pickupSequence).padStart(3, '0')}`;
   }
   const trimmed = orderNumber.trim();
-  const match = /^ORD-(\d+)-/.exec(trimmed);
-  if (match?.[1]) {
-    return `#${match[1]}`;
+  const newMatch = /^ORD-\d{6}-(\d+)$/.exec(trimmed);
+  if (newMatch?.[1]) {
+    return `#${newMatch[1].padStart(3, '0')}`;
+  }
+  const legacyMatch = /^ORD-(\d+)-\d{2}-\d{2}-\d{4}$/.exec(trimmed);
+  if (legacyMatch?.[1]) {
+    return `#${legacyMatch[1].padStart(3, '0')}`;
   }
   return trimmed.length > 0 ? trimmed : '#';
 }

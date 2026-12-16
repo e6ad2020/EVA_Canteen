@@ -4,11 +4,19 @@ import {
   buildOrderItemsSummary,
   buildOrderReadyLocalizedCopy,
   buildOrderReadyMulticastMessage,
+  extractPickupNumber,
   normalizePushLocale,
   resolvePublicAppOrigin,
 } from '../../src/infra/push/fcm-message-builder.js';
 
 describe('FCM message builder', () => {
+  it('formats zero-padded pickup codes from sequence, new ORD-YYMMDD-NNN, and legacy ORD-N-DD-MM-YYYY', () => {
+    expect(extractPickupNumber('ORD-261216-002', 2)).toBe('#002');
+    expect(extractPickupNumber('ORD-261216-1050', 1050)).toBe('#1050');
+    expect(extractPickupNumber('ORD-261216-002')).toBe('#002');
+    expect(extractPickupNumber('ORD-4-16-12-2026')).toBe('#004');
+  });
+
   it('builds localized EN and AR copies with item summaries and truncation counts', () => {
     const translations = new Map([
       ['item_name_pizza', { en: 'Pizza', ar: 'بيتزا' }],
@@ -45,7 +53,7 @@ describe('FCM message builder', () => {
 
     const msg = buildOrderReadyMulticastMessage({
       orderId: 'order-uuid-1',
-      orderNumber: 'ORD-12-15-12-2026',
+      orderNumber: 'ORD-261215-012',
       pickupSequence: 12,
       items: [{ nameKey: 'item_name_unknown', quantity: 3, isDiscount: false }],
       tokens: ['token-a'],
@@ -53,7 +61,7 @@ describe('FCM message builder', () => {
       publicAppUrl: 'https://canteen.example.com',
     });
 
-    expect(msg.notification.title).toContain('#12');
+    expect(msg.notification.title).toContain('#012');
     expect(msg.notification.body).toContain('3 items');
     expect(msg.android.notification.channelId).toBe('eva_order_ready_v1');
     expect(msg.apns.headers['apns-collapse-id']).toBe('order-uuid-1');

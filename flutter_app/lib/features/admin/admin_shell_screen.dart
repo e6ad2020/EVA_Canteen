@@ -84,8 +84,8 @@ class AdminShellScreen extends ConsumerWidget {
                     Expanded(
                       child: Text(
                         i18n.isRtl
-                            ? 'طلب جديد ${latest.orderNumber} من $emailLabel'
-                            : 'New order ${latest.orderNumber} from $emailLabel',
+                            ? 'طلب جديد ${latest.pickupCode} من $emailLabel'
+                            : 'New order ${latest.pickupCode} from $emailLabel',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

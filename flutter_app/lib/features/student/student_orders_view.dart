@@ -355,13 +355,13 @@ class _LivePickupPassCard extends ConsumerWidget {
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 220),
                   child: SizedBox(
-                    key: ValueKey<String>(order.orderNumber),
+                    key: ValueKey<String>(order.pickupCode),
                     width: double.infinity,
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.center,
                       child: Text(
-                        order.orderNumber,
+                        order.pickupCode,
                         maxLines: 1,
                         softWrap: false,
                         textAlign: TextAlign.center,
@@ -382,12 +382,13 @@ class _LivePickupPassCard extends ConsumerWidget {
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.center,
                     child: Text(
-                      order.id,
+                      order.orderNumber,
                       maxLines: 1,
                       softWrap: false,
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.labelMedium?.copyWith(
                         color: tokens.textSecondary,
+                        letterSpacing: 0.6,
                         fontFeatures: EvaThemeBuilder.tabularNums,
                       ),
                     ),
@@ -633,14 +634,32 @@ class _PastOrderHistoryCard extends ConsumerWidget {
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: AlignmentDirectional.centerStart,
-                        child: Text(
-                          order.orderNumber,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: Theme.of(context).textTheme.titleLarge
-                              ?.copyWith(
-                                fontFeatures: EvaThemeBuilder.tabularNums,
-                              ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: <Widget>[
+                            Text(
+                              order.pickupCode,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: Theme.of(context).textTheme.titleLarge
+                                  ?.copyWith(
+                                    fontFeatures: EvaThemeBuilder.tabularNums,
+                                  ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              order.orderNumber,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(
+                                    color: tokens.textSecondary,
+                                    fontFeatures: EvaThemeBuilder.tabularNums,
+                                  ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 2),

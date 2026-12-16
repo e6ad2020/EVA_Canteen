@@ -576,18 +576,29 @@ export class OrdersService {
     }
 
     if (query.q && query.q.trim().length > 0) {
-      const pattern = `%${query.q.trim()}%`;
+      const trimmedQ = query.q.trim();
+      const pattern = `%${trimmedQ}%`;
       const matchingUsers = await db
         .select({ id: users.id })
         .from(users)
         .where(ilike(users.email, pattern));
       const matchingUserIds = matchingUsers.map((u) => u.id);
 
-      const searchPredicate =
-        matchingUserIds.length > 0
-          ? or(ilike(orders.orderNumber, pattern), inArray(orders.userId, matchingUserIds))
-          : ilike(orders.orderNumber, pattern);
+      const searchBranches: SQL[] = [ilike(orders.orderNumber, pattern)];
+      if (matchingUserIds.length > 0) {
+        searchBranches.push(inArray(orders.userId, matchingUserIds));
+      }
 
+      const seqMatch = /^#?(\d+)$/.exec(trimmedQ);
+      if (seqMatch?.[1]) {
+        const parsedSeq = Number.parseInt(seqMatch[1], 10);
+        if (Number.isSafeInteger(parsedSeq) && parsedSeq >= 1 && parsedSeq <= 2_147_483_647) {
+          searchBranches.push(eq(orders.pickupSequence, parsedSeq));
+        }
+      }
+
+      const searchPredicate =
+        searchBranches.length === 1 ? searchBranches[0] : or(...searchBranches);
       if (searchPredicate) {
         conditions.push(searchPredicate);
       }

@@ -126,5 +126,39 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'language toggle sits parallel to canteen status indicator and mirrors cleanly in RTL',
+      (WidgetTester tester) async {
+        await pumpEvaApp(tester, viewport: const Size(360, 800));
+
+        final langFinder = find.byKey(
+          const ValueKey<String>('welcome_language_toggle'),
+        );
+        final statusFinder = find.byKey(
+          const ValueKey<String>('welcome_canteen_status_badge'),
+        );
+
+        expect(langFinder, findsOneWidget);
+        expect(statusFinder, findsOneWidget);
+        expect(find.text('عربي'), findsOneWidget);
+
+        final langRectLtr = tester.getRect(langFinder);
+        final statusRectLtr = tester.getRect(statusFinder);
+        expect((langRectLtr.center.dy - statusRectLtr.center.dy).abs(), lessThanOrEqualTo(2.0));
+        expect(langRectLtr.right, lessThan(statusRectLtr.left));
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(langFinder);
+        await pumpFrames(tester);
+
+        expect(find.text('English'), findsOneWidget);
+        final langRectRtl = tester.getRect(langFinder);
+        final statusRectRtl = tester.getRect(statusFinder);
+        expect((langRectRtl.center.dy - statusRectRtl.center.dy).abs(), lessThanOrEqualTo(2.0));
+        expect(statusRectRtl.right, lessThan(langRectRtl.left));
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

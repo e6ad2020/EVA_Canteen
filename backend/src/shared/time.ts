@@ -64,7 +64,9 @@ export function formatOrderNumber(pickupSequence: number, businessDate: string):
   if (!match?.[1] || !match[2] || !match[3]) {
     throw new RangeError(`Invalid businessDate "${businessDate}". Expected YYYY-MM-DD.`);
   }
-  return `ORD-${String(pickupSequence)}-${match[3]}-${match[2]}-${match[1]}`;
+  const yy = match[1].slice(-2);
+  const seq = String(pickupSequence).padStart(3, '0');
+  return `ORD-${yy}${match[2]}${match[3]}-${seq}`;
 }
 
 function getTimeZoneOffsetMs(utcInstant: Date, timeZone: string): number {

@@ -34,7 +34,8 @@ void main() {
           find.byKey(const ValueKey('live_pickup_pass_card')),
           findsOneWidget,
         );
-        expect(find.textContaining('0001'), findsWidgets);
+        expect(find.text('#001'), findsOneWidget);
+        expect(find.text('ORD-261216-001'), findsOneWidget);
 
         await tester.tap(find.text(i18n.t('cancel_order_cta')));
         await pumpFrames(tester);
@@ -137,37 +138,61 @@ void main() {
         await tester.tap(find.text(i18n.t('nav_orders')).first);
         await pumpFrames(tester);
 
-        final liveNumberFinder = find.text('20261216-0001');
-        expect(liveNumberFinder, findsOneWidget);
-        final liveText = tester.widget<Text>(liveNumberFinder);
-        expect(liveText.maxLines, 1);
-        expect(liveText.softWrap, isFalse);
+        final livePickupFinder = find.text('#001');
+        expect(livePickupFinder, findsOneWidget);
+        final livePickupText = tester.widget<Text>(livePickupFinder);
+        expect(livePickupText.maxLines, 1);
+        expect(livePickupText.softWrap, isFalse);
 
-        final liveFittedBoxFinder = find.ancestor(
-          of: liveNumberFinder,
+        final livePickupFittedBoxFinder = find.ancestor(
+          of: livePickupFinder,
           matching: find.byType(FittedBox),
         );
-        expect(liveFittedBoxFinder, findsOneWidget);
+        expect(livePickupFittedBoxFinder, findsOneWidget);
         expect(
-          tester.widget<FittedBox>(liveFittedBoxFinder).fit,
+          tester.widget<FittedBox>(livePickupFittedBoxFinder).fit,
           BoxFit.scaleDown,
         );
 
+        final liveRefFinder = find.text('ORD-261216-001');
+        expect(liveRefFinder, findsOneWidget);
+        final liveRefText = tester.widget<Text>(liveRefFinder);
+        expect(liveRefText.maxLines, 1);
+        expect(liveRefText.softWrap, isFalse);
+
+        final liveRefFittedBoxFinder = find.ancestor(
+          of: liveRefFinder,
+          matching: find.byType(FittedBox),
+        );
+        expect(liveRefFittedBoxFinder, findsOneWidget);
+        expect(
+          tester.widget<FittedBox>(liveRefFittedBoxFinder).fit,
+          BoxFit.scaleDown,
+        );
+
+        expect(find.text('ord-pending-1'), findsNothing);
+
         await tester.scrollUntilVisible(
-          find.text('20261215-0009'),
+          find.text('ORD-261215-009'),
           200,
           scrollable: find.byType(Scrollable).first,
         );
         await pumpFrames(tester, count: 2);
 
-        final pastNumberFinder = find.text('20261215-0009');
-        expect(pastNumberFinder, findsOneWidget);
-        final pastText = tester.widget<Text>(pastNumberFinder);
-        expect(pastText.maxLines, 1);
-        expect(pastText.softWrap, isFalse);
+        final pastPickupFinder = find.text('#009');
+        expect(pastPickupFinder, findsOneWidget);
+        final pastPickupText = tester.widget<Text>(pastPickupFinder);
+        expect(pastPickupText.maxLines, 1);
+        expect(pastPickupText.softWrap, isFalse);
+
+        final pastRefFinder = find.text('ORD-261215-009');
+        expect(pastRefFinder, findsOneWidget);
+        final pastRefText = tester.widget<Text>(pastRefFinder);
+        expect(pastRefText.maxLines, 1);
+        expect(pastRefText.softWrap, isFalse);
 
         final pastFittedBoxFinder = find.ancestor(
-          of: pastNumberFinder,
+          of: pastRefFinder,
           matching: find.byType(FittedBox),
         );
         expect(pastFittedBoxFinder, findsOneWidget);

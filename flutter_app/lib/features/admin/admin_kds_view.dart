@@ -822,7 +822,7 @@ class _KdsTicketCard extends ConsumerWidget {
                   fit: BoxFit.scaleDown,
                   alignment: AlignmentDirectional.centerStart,
                   child: Text(
-                    order.orderNumber,
+                    order.pickupCode,
                     maxLines: 1,
                     softWrap: false,
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -904,7 +904,17 @@ class _KdsTicketCard extends ConsumerWidget {
               ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 4),
+        Text(
+          order.orderNumber,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: tokens.textSecondary,
+            fontFeatures: EvaThemeBuilder.tabularNums,
+          ),
+        ),
+        const SizedBox(height: 8),
         Row(
           children: <Widget>[
             EvaAvatar(

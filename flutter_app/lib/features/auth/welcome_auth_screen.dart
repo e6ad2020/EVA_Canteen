@@ -110,6 +110,11 @@ class _WelcomeAuthScreenState extends ConsumerState<WelcomeAuthScreen> {
   Widget build(BuildContext context) {
     final tokens = EvaTokens.of(context);
     final i18n = ref.watch(i18nProvider);
+    final isArabic = ref.watch(
+      appPreferencesProvider.select(
+        (AppPreferencesState p) => p.locale.languageCode == 'ar',
+      ),
+    );
     final isOpen = ref.watch(
       catalogProvider.select((CatalogState s) => s.settings.canteenOpen),
     );
@@ -125,73 +130,121 @@ class _WelcomeAuthScreenState extends ConsumerState<WelcomeAuthScreen> {
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints constraints) {
               final isWide = constraints.maxWidth >= 860;
-              return Stack(
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Center(
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: isWide ? 36 : 20,
-                        vertical: isWide ? 28 : 20,
-                      ),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: isWide ? 1040 : 460,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        OutlinedButton.icon(
+                          key: const ValueKey<String>(
+                            'welcome_language_toggle',
+                          ),
+                          onPressed: () {
+                            unawaited(HapticFeedback.lightImpact());
+                            ref
+                                .read(appPreferencesProvider.notifier)
+                                .toggleLanguage();
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: tokens.textPrimary,
+                            backgroundColor: tokens.surfaceElevated.withValues(
+                              alpha: tokens.isNight ? 0.72 : 0.88,
+                            ),
+                            side: BorderSide(
+                              color: tokens.borderSubtle,
+                              width: math.max(tokens.borderWidth, 1.0),
+                            ),
+                            shape: const StadiumBorder(),
+                            minimumSize: const Size(0, 32),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            textStyle: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          icon: const Icon(Icons.translate_rounded, size: 14),
+                          label: Text(isArabic ? 'English' : 'عربي'),
                         ),
-                        child: isWide
-                            ? Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: <Widget>[
-                                  Expanded(
-                                    flex: 5,
-                                    child: EvaReveal(
-                                      index: 0,
-                                      child: _buildWideHero(
+                        const SizedBox(width: 12),
+                        Flexible(
+                          child: EvaStatusBadge(
+                            key: const ValueKey<String>(
+                              'welcome_canteen_status_badge',
+                            ),
+                            label: isOpen
+                                ? t('canteen_open_badge')
+                                : t('canteen_closed_badge'),
+                            background: isOpen
+                                ? tokens.statusDeliveredBg
+                                : tokens.statusClosedBg,
+                            foreground: isOpen
+                                ? tokens.statusDeliveredFg
+                                : tokens.statusClosedFg,
+                            icon: isOpen
+                                ? Icons.storefront_rounded
+                                : Icons.storefront_outlined,
+                            pulsing: isOpen,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        padding: isWide
+                            ? const EdgeInsets.symmetric(
+                                horizontal: 36,
+                                vertical: 24,
+                              )
+                            : const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: isWide ? 1040 : 460,
+                          ),
+                          child: isWide
+                              ? Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: <Widget>[
+                                    Expanded(
+                                      flex: 5,
+                                      child: EvaReveal(
+                                        index: 0,
+                                        child: _buildWideHero(
+                                          context,
+                                          tokens,
+                                          t,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 40),
+                                    Expanded(
+                                      flex: 5,
+                                      child: _buildAuthColumn(
                                         context,
                                         tokens,
                                         t,
+                                        busy,
+                                        isWide: true,
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 40),
-                                  Expanded(
-                                    flex: 5,
-                                    child: _buildAuthColumn(
-                                      context,
-                                      tokens,
-                                      t,
-                                      busy,
-                                      isWide: true,
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : _buildAuthColumn(
-                                context,
-                                tokens,
-                                t,
-                                busy,
-                                isWide: false,
-                              ),
+                                  ],
+                                )
+                              : _buildAuthColumn(
+                                  context,
+                                  tokens,
+                                  t,
+                                  busy,
+                                  isWide: false,
+                                ),
+                        ),
                       ),
-                    ),
-                  ),
-                  PositionedDirectional(
-                    top: 12,
-                    end: 16,
-                    child: EvaStatusBadge(
-                      label: isOpen
-                          ? t('canteen_open_badge')
-                          : t('canteen_closed_badge'),
-                      background: isOpen
-                          ? tokens.statusDeliveredBg
-                          : tokens.statusClosedBg,
-                      foreground: isOpen
-                          ? tokens.statusDeliveredFg
-                          : tokens.statusClosedFg,
-                      icon: isOpen
-                          ? Icons.storefront_rounded
-                          : Icons.storefront_outlined,
-                      pulsing: isOpen,
                     ),
                   ),
                 ],
@@ -309,9 +362,8 @@ class _WelcomeAuthScreenState extends ConsumerState<WelcomeAuthScreen> {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         if (!isWide) ...<Widget>[
-          const SizedBox(height: 18),
           const _SimpleBrandHeader(isWide: false),
-          const SizedBox(height: 14),
+          const SizedBox(height: 8),
         ],
         EvaReveal(
           index: 1,
@@ -595,39 +647,6 @@ class _WelcomeAuthScreenState extends ConsumerState<WelcomeAuthScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: () {
-            unawaited(HapticFeedback.lightImpact());
-            ref.read(appPreferencesProvider.notifier).toggleLanguage();
-          },
-          style: OutlinedButton.styleFrom(
-            foregroundColor: tokens.textPrimary,
-            backgroundColor: tokens.surfaceElevated.withValues(
-              alpha: tokens.isNight ? 0.72 : 0.88,
-            ),
-            side: BorderSide(
-              color: tokens.borderSubtle,
-              width: math.max(tokens.borderWidth, 1.0),
-            ),
-            shape: const StadiumBorder(),
-            minimumSize: const Size(0, 38),
-            padding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 8,
-            ),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            textStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          icon: const Icon(Icons.translate_rounded, size: 15),
-          label: Text(
-            ref.watch(appPreferencesProvider).locale.languageCode == 'ar'
-                ? 'English'
-                : 'عربي',
-          ),
-        ),
       ],
     );
   }
@@ -680,7 +699,7 @@ class _SimpleBrandHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: EvaBrandLogo(size: isWide ? 236 : 210, hero: true),
+      child: EvaBrandLogo(size: isWide ? 236 : 176, hero: true),
     );
   }
 }

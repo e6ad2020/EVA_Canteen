@@ -9,7 +9,10 @@ describe('timezone-aware business date and month bounds', () => {
     expect(formatBusinessDate(instant, 'UTC')).toBe('2026-12-15');
     expect(formatBusinessDate(instant, 'Africa/Cairo')).toBe('2026-12-16');
 
-    expect(formatOrderNumber(4, '2026-12-16')).toBe('ORD-4-16-12-2026');
+    expect(formatOrderNumber(1, '2026-12-16')).toBe('ORD-261216-001');
+    expect(formatOrderNumber(4, '2026-12-16')).toBe('ORD-261216-004');
+    expect(formatOrderNumber(42, '2026-12-16')).toBe('ORD-261216-042');
+    expect(formatOrderNumber(1234, '2026-12-16')).toBe('ORD-261216-1234');
   });
 
   it('computes exact UTC bounds for Africa/Cairo winter (UTC+2) and summer DST (UTC+3)', () => {

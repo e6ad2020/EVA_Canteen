@@ -529,7 +529,7 @@ class _StudentMenuViewState extends ConsumerState<StudentMenuView>
                                   Expanded(
                                     child: Text(
                                       i18n.t('active_order_pill', <String, String>{
-                                        'num': activeOrder.orderNumber,
+                                        'num': activeOrder.pickupCode,
                                         'status': i18n.t(
                                           'status_${activeOrder.status.name}',
                                         ),

@@ -249,7 +249,7 @@ describe.runIf(Boolean(databaseUrl))(
       createdOrderIds.push(guestOrder.id);
       expect(guestOrder.userId).toBeNull();
       expect(guestOrder.userEmail).toBeNull();
-      expect(guestOrder.orderNumber).toMatch(/^ORD-\d+-\d{2}-\d{2}-\d{4}$/);
+      expect(guestOrder.orderNumber).toMatch(/^ORD-\d{6}-\d{3,}$/);
     });
 
     it('honors Idempotency-Key replays and rejects conflicting payloads with 409', async () => {
@@ -667,7 +667,7 @@ describe.runIf(Boolean(databaseUrl))(
       const [oldOrderRow] = await db
         .insert(orders)
         .values({
-          orderNumber: `ORD-999-15-${String(prevMonth).padStart(2, '0')}-${String(prevMonthYear)}`,
+          orderNumber: `ORD-${String(prevMonthYear).slice(-2)}${String(prevMonth).padStart(2, '0')}15-999`,
           pickupSequence: 999,
           businessDate: prevDateStr,
           userId: null,

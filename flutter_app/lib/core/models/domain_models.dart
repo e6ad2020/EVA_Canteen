@@ -1475,6 +1475,13 @@ class OrderModel extends Equatable {
 
   DateTime? get createdDateTime => DateTime.tryParse(createdAt);
 
+  static String formatPickupCode(int pickupSequence) =>
+      '#${pickupSequence.toString().padLeft(3, '0')}';
+
+  String get pickupCode => pickupSequence > 0
+      ? formatPickupCode(pickupSequence)
+      : orderNumber;
+
   List<OrderItemModel> get regularItems => items
       .where((OrderItemModel i) => !i.isDiscount)
       .toList(growable: false);

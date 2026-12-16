@@ -28,7 +28,8 @@ void main() {
         );
 
         expect(find.text(i18n.t('admin_kds_title')), findsOneWidget);
-        expect(find.textContaining('0001'), findsWidgets);
+        expect(find.text('#001'), findsWidgets);
+        expect(find.text('ORD-261216-001'), findsWidgets);
 
         // Advance pending -> preparing
         await tester.tap(find.text(i18n.t('kds_start_preparing')).first);
@@ -59,8 +60,10 @@ void main() {
         // Switch to Archive view
         await tester.tap(find.text(i18n.t('kds_archive_toggle')).first);
         await pumpFrames(tester);
-        expect(find.textContaining('0001'), findsWidgets);
-        expect(find.textContaining('0009'), findsWidgets);
+        expect(find.text('#001'), findsWidgets);
+        expect(find.text('ORD-261216-001'), findsWidgets);
+        expect(find.text('#009'), findsWidgets);
+        expect(find.text('ORD-261215-009'), findsWidgets);
       },
     );
 
@@ -174,7 +177,8 @@ void main() {
       await container.read(adminKdsProvider.notifier).refresh();
       final kds = container.read(adminKdsProvider);
       expect(kds.pendingOrders.length, 1);
-      expect(kds.pendingOrders.first.orderNumber, '20261216-0001');
+      expect(kds.pendingOrders.first.orderNumber, 'ORD-261216-001');
+      expect(kds.pendingOrders.first.pickupCode, '#001');
     });
   });
 }

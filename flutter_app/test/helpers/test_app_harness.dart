@@ -310,7 +310,7 @@ class MockCanteenBackend {
     _orders = <Map<String, Object?>>[
       <String, Object?>{
         'id': 'ord-pending-1',
-        'orderNumber': '20261216-0001',
+        'orderNumber': 'ORD-261216-001',
         'pickupSequence': 1,
         'businessDate': '2026-12-16',
         'userId': 'user-student',
@@ -346,7 +346,7 @@ class MockCanteenBackend {
       },
       <String, Object?>{
         'id': 'ord-delivered-0',
-        'orderNumber': '20261215-0009',
+        'orderNumber': 'ORD-261215-009',
         'pickupSequence': 9,
         'businessDate': '2026-12-15',
         'userId': 'user-student',
@@ -393,7 +393,7 @@ class MockCanteenBackend {
         'delta': -25.0,
         'balanceAfterMinor': 20000,
         'balanceAfter': 200.0,
-        'reason': 'Order #20261216-0001',
+        'reason': 'Order ORD-261216-001',
         'actorType': 'order_payment',
         'createdAt': '2026-12-16T08:00:00.000Z',
       },
@@ -789,7 +789,7 @@ class MockCanteenBackend {
 
       final seq = ++_orderSequence;
       final orderId = 'ord-$seq';
-      final orderNumber = '20261216-${seq.toString().padLeft(4, '0')}';
+      final orderNumber = 'ORD-261216-${seq.toString().padLeft(3, '0')}';
 
       if (paymentMethod == 'wallet' && actor != null) {
         actor.balanceMinor -= pricing.totalAmountMinor;
@@ -805,7 +805,7 @@ class MockCanteenBackend {
           'delta': -fromMinorUnits(pricing.totalAmountMinor),
           'balanceAfterMinor': actor.balanceMinor,
           'balanceAfter': fromMinorUnits(actor.balanceMinor),
-          'reason': 'Order #$orderNumber',
+          'reason': 'Order $orderNumber',
           'actorType': 'order_payment',
           'createdAt': '2026-12-16T09:00:00.000Z',
         });

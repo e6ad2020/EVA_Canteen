@@ -18,17 +18,25 @@ class OrderStatusTransition extends Equatable {
   const OrderStatusTransition({
     required this.orderId,
     required this.orderNumber,
+    required this.pickupCode,
     required this.status,
     required this.seq,
   });
 
   final String orderId;
   final String orderNumber;
+  final String pickupCode;
   final OrderStatus status;
   final int seq;
 
   @override
-  List<Object?> get props => <Object?>[orderId, orderNumber, status, seq];
+  List<Object?> get props => <Object?>[
+    orderId,
+    orderNumber,
+    pickupCode,
+    status,
+    seq,
+  ];
 }
 
 class StudentOrdersState extends Equatable {
@@ -180,9 +188,13 @@ class StudentOrdersNotifier extends Notifier<StudentOrdersState> {
           DateTime.now().toUtc().toIso8601String(),
         );
         final orderNumber = asString(envelope.data['orderNumber']);
+        final wsPickupSeq = asInt(envelope.data['pickupSequence']);
 
         var found = false;
         var resolvedNumber = orderNumber;
+        var resolvedPickupCode = wsPickupSeq > 0
+            ? OrderModel.formatPickupCode(wsPickupSeq)
+            : orderNumber;
         final updatedOrders = state.orders
             .map((OrderModel existing) {
               if (existing.id != orderId) {
@@ -192,6 +204,9 @@ class StudentOrdersNotifier extends Notifier<StudentOrdersState> {
               resolvedNumber = existing.orderNumber.isNotEmpty
                   ? existing.orderNumber
                   : orderNumber;
+              resolvedPickupCode = existing.pickupCode.isNotEmpty
+                  ? existing.pickupCode
+                  : resolvedPickupCode;
               return existing.copyWith(
                 status: nextStatus,
                 updatedAt: updatedAt,
@@ -202,6 +217,7 @@ class StudentOrdersNotifier extends Notifier<StudentOrdersState> {
         final transition = OrderStatusTransition(
           orderId: orderId,
           orderNumber: resolvedNumber,
+          pickupCode: resolvedPickupCode,
           status: nextStatus,
           seq: _transitionSeq++,
         );

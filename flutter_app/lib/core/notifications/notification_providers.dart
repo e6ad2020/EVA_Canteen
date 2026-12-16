@@ -170,7 +170,9 @@ class NotificationController extends Notifier<NotificationState> {
         } else {
           handleWsOrderReady(
             orderId: next.orderId,
-            pickupNumber: next.orderNumber,
+            pickupNumber: next.pickupCode.isNotEmpty
+                ? next.pickupCode
+                : next.orderNumber,
           );
         }
       },
