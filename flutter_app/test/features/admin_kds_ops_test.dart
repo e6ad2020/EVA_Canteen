@@ -1,5 +1,6 @@
 import 'package:eva_canteen/app/app_router.dart';
 import 'package:eva_canteen/core/localization/eva_i18n.dart';
+import 'package:eva_canteen/core/models/domain_models.dart';
 import 'package:eva_canteen/core/storage/token_storage.dart';
 import 'package:eva_canteen/features/admin/state/admin_kds_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -180,5 +181,43 @@ void main() {
       expect(kds.pendingOrders.first.orderNumber, 'ORD-261216-001');
       expect(kds.pendingOrders.first.pickupCode, '#001');
     });
+
+    testWidgets(
+      'KDS order card aligns header actions flush with trailing card edge on narrow phones',
+      (WidgetTester tester) async {
+        await pumpEvaApp(
+          tester,
+          initialTokens: const AuthTokens(
+            accessToken: 'access-admin-1',
+            refreshToken: 'refresh-admin-1',
+            expiresIn: 900,
+          ),
+          viewport: const Size(360, 800),
+        );
+
+        final menuBtnFinder = find.byType(PopupMenuButton<OrderStatus>).first;
+        final cancelBtnFinder = find
+            .ancestor(
+              of: find.byIcon(Icons.cancel_outlined).first,
+              matching: find.byType(IconButton),
+            )
+            .first;
+
+        final menuRect = tester.getRect(menuBtnFinder);
+        final cancelRect = tester.getRect(cancelBtnFinder);
+        expect(
+          (cancelRect.right - menuRect.right).abs(),
+          lessThanOrEqualTo(2.0),
+        );
+
+        final qtyRect = tester.getRect(find.text('1×').first);
+        final priceRect = tester.getRect(find.textContaining('25').first);
+        expect(
+          (qtyRect.center.dy - priceRect.center.dy).abs(),
+          lessThanOrEqualTo(3.0),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

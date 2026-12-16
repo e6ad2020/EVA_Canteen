@@ -808,7 +808,8 @@ class _KdsTicketCard extends ConsumerWidget {
       children: <Widget>[
         Row(
           children: <Widget>[
-            Flexible(
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 112),
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 8,
@@ -857,12 +858,18 @@ class _KdsTicketCard extends ConsumerWidget {
                 status: order.status,
                 label: i18n.t('status_${order.status.name}'),
               ),
-            if (isLiveActiveTicket)
+            if (isLiveActiveTicket) ...<Widget>[
+              const SizedBox(width: 2),
               PopupMenuButton<OrderStatus>(
                 tooltip: i18n.t('edit_button'),
                 enabled: !isMutating,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(28, 32),
+                  fixedSize: const Size(28, 32),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 icon: Icon(
                   Icons.more_vert_rounded,
                   size: 18,
@@ -902,6 +909,7 @@ class _KdsTicketCard extends ConsumerWidget {
                       ),
                     ],
               ),
+            ],
           ],
         ),
         const SizedBox(height: 4),
@@ -967,7 +975,7 @@ class _KdsTicketCard extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: <Widget>[
                 Container(
                   width: 26,
@@ -1111,6 +1119,12 @@ class _KdsTicketCard extends ConsumerWidget {
                       onPressed: isMutating
                           ? null
                           : () => unawaited(_promptAndCancelOrder(context, ref)),
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(42, 42),
+                        fixedSize: const Size(42, 42),
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                       icon: Icon(
                         Icons.cancel_outlined,
                         size: 18,
@@ -1154,6 +1168,12 @@ class _KdsTicketCard extends ConsumerWidget {
                       onPressed: isMutating
                           ? null
                           : () => unawaited(_promptAndCancelOrder(context, ref)),
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(42, 42),
+                        fixedSize: const Size(42, 42),
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                       icon: Icon(
                         Icons.cancel_outlined,
                         size: 18,
