@@ -354,21 +354,43 @@ class _LivePickupPassCard extends ConsumerWidget {
               children: <Widget>[
                 AnimatedSwitcher(
                   duration: const Duration(milliseconds: 220),
-                  child: Text(
-                    order.orderNumber,
+                  child: SizedBox(
                     key: ValueKey<String>(order.orderNumber),
-                    style: Theme.of(context).textTheme.displayMedium?.copyWith(
-                      fontSize: 48,
-                      color: tokens.textPrimary,
+                    width: double.infinity,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.center,
+                      child: Text(
+                        order.orderNumber,
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.displayMedium
+                            ?.copyWith(
+                              fontSize: 48,
+                              color: tokens.textPrimary,
+                              fontFeatures: EvaThemeBuilder.tabularNums,
+                            ),
+                      ),
                     ),
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  order.id,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: tokens.textSecondary,
-                    fontFeatures: EvaThemeBuilder.tabularNums,
+                SizedBox(
+                  width: double.infinity,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: Text(
+                      order.id,
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: tokens.textSecondary,
+                        fontFeatures: EvaThemeBuilder.tabularNums,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -602,20 +624,33 @@ class _PastOrderHistoryCard extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
-                  order.orderNumber,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontFeatures: EvaThemeBuilder.tabularNums,
-                  ),
-                ),
-                const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    formattedDate,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          order.orderNumber,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(
+                                fontFeatures: EvaThemeBuilder.tabularNums,
+                              ),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        formattedDate,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 8),

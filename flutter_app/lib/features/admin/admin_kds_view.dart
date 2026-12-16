@@ -818,14 +818,18 @@ class _KdsTicketCard extends ConsumerWidget {
                   color: tokens.brandSoftBg,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Text(
-                  order.orderNumber,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: tokens.brandPrimary,
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: EvaThemeBuilder.tabularNums,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    order.orderNumber,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: tokens.brandPrimary,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: EvaThemeBuilder.tabularNums,
+                    ),
                   ),
                 ),
               ),

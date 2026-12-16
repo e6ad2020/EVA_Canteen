@@ -630,30 +630,42 @@ class _SharedSettingsViewState extends ConsumerState<SharedSettingsView> {
                               borderRadius: BorderRadius.circular(
                                 14 - _kProjectTeamImageBorder,
                               ),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [
-                                      tokens.brandSoftBg,
-                                      tokens.surfaceSubtle,
-                                    ],
+                              child: Image.asset(
+                                'assets/images/about_project.jpg',
+                                fit: BoxFit.cover,
+                                width: double.infinity,
+                                height: double.infinity,
+                                errorBuilder: (_, _, _) => DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        tokens.brandSoftBg,
+                                        tokens.surfaceSubtle,
+                                      ],
+                                    ),
                                   ),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(20),
-                                  child: Image.asset(
-                                    'assets/images/logo.png',
-                                    fit: BoxFit.contain,
-                                    errorBuilder: (_, _, _) => Center(
-                                      child: Icon(
-                                        Icons.groups_rounded,
-                                        size: 40,
-                                        color: tokens.brandPrimary.withValues(
-                                          alpha: 0.35,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(16),
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        const EvaBrandLogo(size: 60),
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          i18n.t('about_project_school_badge'),
+                                          textAlign: TextAlign.center,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.labelMedium
+                                              ?.copyWith(
+                                                color: tokens.textSecondary,
+                                                fontWeight: FontWeight.w700,
+                                              ),
                                         ),
-                                      ),
+                                      ],
                                     ),
                                   ),
                                 ),

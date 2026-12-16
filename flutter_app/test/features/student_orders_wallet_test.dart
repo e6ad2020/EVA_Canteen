@@ -116,5 +116,67 @@ void main() {
       expect(s1.transactions.first.deltaMinor, -2500);
       expect(s1.transactions.first, isA<WalletTransactionItem>());
     });
+
+    testWidgets(
+      'live pickup pass and history order numbers scale dynamically on narrow screens without wrapping',
+      (WidgetTester tester) async {
+        const i18n = EvaTranslator(
+          langCode: 'en',
+          cmsTranslations: <String, Map<String, String>>{},
+        );
+        await pumpEvaApp(
+          tester,
+          initialTokens: const AuthTokens(
+            accessToken: 'access-student-1',
+            refreshToken: 'refresh-student-1',
+            expiresIn: 900,
+          ),
+          viewport: const Size(360, 800),
+        );
+
+        await tester.tap(find.text(i18n.t('nav_orders')).first);
+        await pumpFrames(tester);
+
+        final liveNumberFinder = find.text('20261216-0001');
+        expect(liveNumberFinder, findsOneWidget);
+        final liveText = tester.widget<Text>(liveNumberFinder);
+        expect(liveText.maxLines, 1);
+        expect(liveText.softWrap, isFalse);
+
+        final liveFittedBoxFinder = find.ancestor(
+          of: liveNumberFinder,
+          matching: find.byType(FittedBox),
+        );
+        expect(liveFittedBoxFinder, findsOneWidget);
+        expect(
+          tester.widget<FittedBox>(liveFittedBoxFinder).fit,
+          BoxFit.scaleDown,
+        );
+
+        await tester.scrollUntilVisible(
+          find.text('20261215-0009'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await pumpFrames(tester, count: 2);
+
+        final pastNumberFinder = find.text('20261215-0009');
+        expect(pastNumberFinder, findsOneWidget);
+        final pastText = tester.widget<Text>(pastNumberFinder);
+        expect(pastText.maxLines, 1);
+        expect(pastText.softWrap, isFalse);
+
+        final pastFittedBoxFinder = find.ancestor(
+          of: pastNumberFinder,
+          matching: find.byType(FittedBox),
+        );
+        expect(pastFittedBoxFinder, findsOneWidget);
+        expect(
+          tester.widget<FittedBox>(pastFittedBoxFinder).fit,
+          BoxFit.scaleDown,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

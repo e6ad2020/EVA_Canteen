@@ -11,7 +11,7 @@ import '../helpers/test_app_harness.dart';
 void main() {
   group('Settings Bundled Assets, Theme/Locale & Origin Switch Wipe', () {
     testWidgets(
-      'About Project dialog uses bundled logo.png (no external URL) and toggles EN/AR + Night',
+      'About Project dialog uses bundled about_project.jpg (no external URL) and toggles EN/AR + Night',
       (WidgetTester tester) async {
         const i18nEn = EvaTranslator(
           langCode: 'en',
@@ -47,7 +47,11 @@ void main() {
           find.descendant(of: photoClip, matching: find.byType(Image)),
         );
         expect(imageWidget.image, isA<AssetImage>());
-        expect((imageWidget.image as AssetImage).assetName, 'assets/images/logo.png');
+        expect(
+          (imageWidget.image as AssetImage).assetName,
+          'assets/images/about_project.jpg',
+        );
+        expect(imageWidget.fit, BoxFit.cover);
 
         await tester.tap(
           find.byKey(const ValueKey('about_project_close_button')),
