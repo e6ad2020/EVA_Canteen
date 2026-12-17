@@ -195,6 +195,7 @@ enum UserRole {
 enum OrderStatus {
   pending,
   preparing,
+  ready,
   delivered,
   cancelled;
 
@@ -204,12 +205,15 @@ enum OrderStatus {
       this == OrderStatus.delivered || this == OrderStatus.cancelled;
 
   bool get isLive =>
-      this == OrderStatus.pending || this == OrderStatus.preparing;
+      this == OrderStatus.pending ||
+      this == OrderStatus.preparing ||
+      this == OrderStatus.ready;
 
   static OrderStatus fromJson(Object? raw) {
     final normalized = asString(raw).trim().toLowerCase();
     return switch (normalized) {
       'preparing' => OrderStatus.preparing,
+      'ready' => OrderStatus.ready,
       'delivered' => OrderStatus.delivered,
       'cancelled' => OrderStatus.cancelled,
       _ => OrderStatus.pending,
@@ -1991,6 +1995,7 @@ class OrdersByStatusSummary extends Equatable {
   const OrdersByStatusSummary({
     required this.pending,
     required this.preparing,
+    this.ready = 0,
     required this.delivered,
     required this.cancelled,
   });
@@ -1999,6 +2004,7 @@ class OrdersByStatusSummary extends Equatable {
     return OrdersByStatusSummary(
       pending: asInt(json['pending']),
       preparing: asInt(json['preparing']),
+      ready: asInt(json['ready']),
       delivered: asInt(json['delivered']),
       cancelled: asInt(json['cancelled']),
     );
@@ -2007,12 +2013,14 @@ class OrdersByStatusSummary extends Equatable {
   static const OrdersByStatusSummary empty = OrdersByStatusSummary(
     pending: 0,
     preparing: 0,
+    ready: 0,
     delivered: 0,
     cancelled: 0,
   );
 
   final int pending;
   final int preparing;
+  final int ready;
   final int delivered;
   final int cancelled;
 
@@ -2020,6 +2028,7 @@ class OrdersByStatusSummary extends Equatable {
   List<Object?> get props => <Object?>[
     pending,
     preparing,
+    ready,
     delivered,
     cancelled,
   ];

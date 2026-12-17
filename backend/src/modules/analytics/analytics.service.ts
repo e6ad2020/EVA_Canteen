@@ -101,6 +101,7 @@ export class AnalyticsService {
     const ordersByStatus = {
       pending: 0,
       preparing: 0,
+      ready: 0,
       delivered: 0,
       cancelled: 0,
     };

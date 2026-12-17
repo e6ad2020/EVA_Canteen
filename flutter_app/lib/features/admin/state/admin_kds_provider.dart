@@ -18,6 +18,7 @@ class AdminKdsState extends Equatable {
     this.orders = const <OrderModel>[],
     this.pendingOrders = const <OrderModel>[],
     this.preparingOrders = const <OrderModel>[],
+    this.readyOrders = const <OrderModel>[],
     this.deliveredOrders = const <OrderModel>[],
     this.cancelledOrders = const <OrderModel>[],
     this.archiveOrders = const <OrderModel>[],
@@ -38,6 +39,7 @@ class AdminKdsState extends Equatable {
   final List<OrderModel> orders;
   final List<OrderModel> pendingOrders;
   final List<OrderModel> preparingOrders;
+  final List<OrderModel> readyOrders;
   final List<OrderModel> deliveredOrders;
   final List<OrderModel> cancelledOrders;
   final List<OrderModel> archiveOrders;
@@ -54,12 +56,14 @@ class AdminKdsState extends Equatable {
   final int incomingOrderCounter;
   final String? error;
 
-  int get activeKdsCount => pendingOrders.length + preparingOrders.length;
+  int get activeKdsCount =>
+      pendingOrders.length + preparingOrders.length + readyOrders.length;
 
   AdminKdsState copyWith({
     List<OrderModel>? orders,
     List<OrderModel>? pendingOrders,
     List<OrderModel>? preparingOrders,
+    List<OrderModel>? readyOrders,
     List<OrderModel>? deliveredOrders,
     List<OrderModel>? cancelledOrders,
     List<OrderModel>? archiveOrders,
@@ -80,6 +84,7 @@ class AdminKdsState extends Equatable {
       orders: orders ?? this.orders,
       pendingOrders: pendingOrders ?? this.pendingOrders,
       preparingOrders: preparingOrders ?? this.preparingOrders,
+      readyOrders: readyOrders ?? this.readyOrders,
       deliveredOrders: deliveredOrders ?? this.deliveredOrders,
       cancelledOrders: cancelledOrders ?? this.cancelledOrders,
       archiveOrders: archiveOrders ?? this.archiveOrders,
@@ -111,6 +116,7 @@ class AdminKdsState extends Equatable {
     orders,
     pendingOrders,
     preparingOrders,
+    readyOrders,
     deliveredOrders,
     cancelledOrders,
     archiveOrders,
@@ -136,6 +142,7 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
   bool _initialRefreshHandled = false;
   String? _pendingCursor;
   String? _preparingCursor;
+  String? _readyCursor;
   String? _deliveredCursor;
   String? _cancelledCursor;
 
@@ -273,6 +280,7 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
     final epoch = ++_fetchEpoch;
     _pendingCursor = null;
     _preparingCursor = null;
+    _readyCursor = null;
     _deliveredCursor = null;
     _cancelledCursor = null;
 
@@ -328,6 +336,12 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
             date: date,
             query: query,
           ),
+          api.getAdminOrders(
+            limit: 50,
+            status: OrderStatus.ready,
+            date: date,
+            query: query,
+          ),
         ]);
         if (!ref.mounted || epoch != _fetchEpoch) {
           return;
@@ -337,8 +351,13 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
         _preparingCursor = pages[1].meta.hasMore
             ? pages[1].meta.nextCursor
             : null;
-        final merged = _mergeOrders(pages[0].data, pages[1].data);
-        final hasMore = _pendingCursor != null || _preparingCursor != null;
+        _readyCursor = pages[2].meta.hasMore ? pages[2].meta.nextCursor : null;
+        var merged = _mergeOrders(pages[0].data, pages[1].data);
+        merged = _mergeOrders(merged, pages[2].data);
+        final hasMore =
+            _pendingCursor != null ||
+            _preparingCursor != null ||
+            _readyCursor != null;
 
         state = _withSortedBuckets(
           state.copyWith(
@@ -488,6 +507,18 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
             ),
           );
         }
+        if (_readyCursor != null) {
+          targets.add(OrderStatus.ready);
+          futures.add(
+            api.getAdminOrders(
+              limit: 50,
+              cursor: _readyCursor,
+              status: OrderStatus.ready,
+              date: date,
+              query: query,
+            ),
+          );
+        }
       } else {
         if (_deliveredCursor != null) {
           targets.add(OrderStatus.delivered);
@@ -535,6 +566,8 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
             _pendingCursor = next;
           case OrderStatus.preparing:
             _preparingCursor = next;
+          case OrderStatus.ready:
+            _readyCursor = next;
           case OrderStatus.delivered:
             _deliveredCursor = next;
           case OrderStatus.cancelled:
@@ -543,7 +576,9 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
       }
 
       final hasMore = !state.showArchive
-          ? (_pendingCursor != null || _preparingCursor != null)
+          ? (_pendingCursor != null ||
+                _preparingCursor != null ||
+                _readyCursor != null)
           : (_deliveredCursor != null || _cancelledCursor != null);
 
       state = _withSortedBuckets(
@@ -640,6 +675,7 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
   AdminKdsState _withSortedBuckets(AdminKdsState source) {
     final pending = <OrderModel>[];
     final preparing = <OrderModel>[];
+    final ready = <OrderModel>[];
     final delivered = <OrderModel>[];
     final cancelled = <OrderModel>[];
     final archive = <OrderModel>[];
@@ -650,6 +686,8 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
           pending.add(order);
         case OrderStatus.preparing:
           preparing.add(order);
+        case OrderStatus.ready:
+          ready.add(order);
         case OrderStatus.delivered:
           delivered.add(order);
           archive.add(order);
@@ -672,6 +710,7 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
 
     pending.sort(compareAsc);
     preparing.sort(compareAsc);
+    ready.sort(compareAsc);
     delivered.sort(compareDesc);
     cancelled.sort(compareDesc);
     archive.sort(compareDesc);
@@ -679,6 +718,7 @@ class AdminKdsNotifier extends Notifier<AdminKdsState> {
     return source.copyWith(
       pendingOrders: List<OrderModel>.unmodifiable(pending),
       preparingOrders: List<OrderModel>.unmodifiable(preparing),
+      readyOrders: List<OrderModel>.unmodifiable(ready),
       deliveredOrders: List<OrderModel>.unmodifiable(delivered),
       cancelledOrders: List<OrderModel>.unmodifiable(cancelled),
       archiveOrders: List<OrderModel>.unmodifiable(archive),

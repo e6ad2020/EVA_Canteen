@@ -507,50 +507,64 @@ class _StudentMenuViewState extends ConsumerState<StudentMenuView>
                           ],
 
                           if (activeOrder != null) ...[
-                            EvaSurfaceCard(
-                              onTap: () => context.go('/orders'),
-                              backgroundColor: tokens.brandSoftBg,
-                              borderColor: tokens.brandPrimary.withValues(
-                                alpha: 0.35,
-                              ),
-                              borderRadius: 16,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 11,
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.confirmation_number_outlined,
-                                    color: tokens.brandPrimary,
-                                    size: 20,
+                            Builder(
+                              builder: (BuildContext context) {
+                                final isReady =
+                                    activeOrder.status == OrderStatus.ready;
+                                final pillBg = isReady
+                                    ? tokens.statusDeliveredBg
+                                    : tokens.brandSoftBg;
+                                final pillFg = isReady
+                                    ? tokens.statusDeliveredFg
+                                    : tokens.brandPrimary;
+                                return EvaSurfaceCard(
+                                  onTap: () => context.go('/orders'),
+                                  backgroundColor: pillBg,
+                                  borderColor: pillFg.withValues(alpha: 0.35),
+                                  borderRadius: 16,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 11,
                                   ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      i18n.t('active_order_pill', <String, String>{
-                                        'num': activeOrder.pickupCode,
-                                        'status': i18n.t(
-                                          'status_${activeOrder.status.name}',
-                                        ),
-                                      }),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleMedium
-                                          ?.copyWith(
-                                            color: tokens.brandPrimary,
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        isReady
+                                            ? Icons.celebration_rounded
+                                            : Icons
+                                                  .confirmation_number_outlined,
+                                        color: pillFg,
+                                        size: 20,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          i18n.t(
+                                            'active_order_pill',
+                                            <String, String>{
+                                              'num': activeOrder.pickupCode,
+                                              'status': i18n.t(
+                                                'status_${activeOrder.status.name}',
+                                              ),
+                                            },
                                           ),
-                                    ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleMedium
+                                              ?.copyWith(color: pillFg),
+                                        ),
+                                      ),
+                                      Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 20,
+                                        color: pillFg,
+                                      ),
+                                    ],
                                   ),
-                                  Icon(
-                                    Icons.chevron_right_rounded,
-                                    size: 20,
-                                    color: tokens.brandPrimary,
-                                  ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
                             const SizedBox(height: 10),
                           ],

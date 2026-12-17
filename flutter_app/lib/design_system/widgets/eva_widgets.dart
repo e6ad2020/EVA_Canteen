@@ -2845,11 +2845,18 @@ class EvaStatusBadge extends StatelessWidget {
         icon: Icons.soup_kitchen_rounded,
         pulsing: true,
       ),
-      OrderStatus.delivered => EvaStatusBadge(
+      OrderStatus.ready => EvaStatusBadge(
         label: label,
         background: tokens.statusDeliveredBg,
         foreground: tokens.statusDeliveredFg,
         icon: Icons.check_circle_rounded,
+        pulsing: true,
+      ),
+      OrderStatus.delivered => EvaStatusBadge(
+        label: label,
+        background: tokens.statusCompletedBg,
+        foreground: tokens.statusCompletedFg,
+        icon: Icons.done_all_rounded,
       ),
       OrderStatus.cancelled => EvaStatusBadge(
         label: label,

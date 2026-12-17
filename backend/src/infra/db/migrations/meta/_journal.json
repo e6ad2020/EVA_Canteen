@@ -8,6 +8,13 @@
       "when": 1797355919155,
       "tag": "0000_pretty_lethal_legion",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797508378719,
+      "tag": "0001_aberrant_krista_starr",
+      "breakpoints": true
     }
   ]
 }

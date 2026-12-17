@@ -372,6 +372,13 @@ class _AdminAnalyticsViewState extends ConsumerState<AdminAnalyticsView> {
                             EvaStatusBadge(
                               label:
                                   '${i18n.t('status_delivered')}: ${snap.ordersByStatus.delivered}',
+                              background: tokens.statusCompletedBg,
+                              foreground: tokens.statusCompletedFg,
+                              icon: Icons.done_all_rounded,
+                            ),
+                            EvaStatusBadge(
+                              label:
+                                  '${i18n.t('status_ready')}: ${snap.ordersByStatus.ready}',
                               background: tokens.statusDeliveredBg,
                               foreground: tokens.statusDeliveredFg,
                               icon: Icons.check_circle_rounded,

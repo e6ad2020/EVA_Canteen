@@ -86,7 +86,7 @@ class StudentOrdersView extends ConsumerWidget {
     }
     OrderModel? activeOrder;
     for (final o in myOrders) {
-      if (o.status != OrderStatus.cancelled) {
+      if (o.status.isLive) {
         activeOrder = o;
         break;
       }
@@ -290,11 +290,12 @@ class _LivePickupPassCard extends ConsumerWidget {
     final stepIndex = switch (order.status) {
       OrderStatus.pending => 0,
       OrderStatus.preparing => 1,
-      OrderStatus.delivered => 2,
+      OrderStatus.ready => 2,
+      OrderStatus.delivered => 3,
       OrderStatus.cancelled => -1,
     };
 
-    final isReady = order.status == OrderStatus.delivered;
+    final isReady = order.status == OrderStatus.ready;
     final headerBg = isReady ? tokens.statusDeliveredBg : tokens.brandSoftBg;
     final headerDivider = isReady
         ? tokens.statusDeliveredFg.withValues(alpha: 0.14)
@@ -403,11 +404,12 @@ class _LivePickupPassCard extends ConsumerWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 22),
-                _ThreeStageProgress(
+                _OrderStageProgress(
                   currentIndex: stepIndex,
                   labels: <String>[
                     i18n.t('status_pending'),
                     i18n.t('status_preparing'),
+                    i18n.t('status_ready'),
                     i18n.t('status_delivered'),
                   ],
                 ),
@@ -513,8 +515,8 @@ class _LivePickupPassCard extends ConsumerWidget {
   }
 }
 
-class _ThreeStageProgress extends StatelessWidget {
-  const _ThreeStageProgress({
+class _OrderStageProgress extends StatelessWidget {
+  const _OrderStageProgress({
     required this.currentIndex,
     required this.labels,
   });
@@ -525,80 +527,103 @@ class _ThreeStageProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = EvaTokens.of(context);
-    const icons = [
+    const icons = <IconData>[
       Icons.receipt_rounded,
       Icons.soup_kitchen_rounded,
       Icons.check_circle_rounded,
+      Icons.done_all_rounded,
     ];
+    final activeAccent =
+        currentIndex >= 2 ? tokens.statusDeliveredFg : tokens.brandPrimary;
 
-    return Row(
-      children: [
-        for (int i = 0; i < 3; i++) ...[
-          Expanded(
-            child: Column(
-              children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 260),
-                  curve: Curves.easeOutCubic,
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: i <= currentIndex
-                        ? (currentIndex == 2
-                              ? tokens.statusDeliveredFg
-                              : tokens.brandPrimary)
-                        : tokens.surfaceSubtle,
-                    border: Border.all(
-                      color: i <= currentIndex
-                          ? Colors.transparent
+    return Stack(
+      alignment: Alignment.topCenter,
+      children: <Widget>[
+        Positioned(
+          top: 16.5,
+          left: 0,
+          right: 0,
+          child: Row(
+            children: <Widget>[
+              const Spacer(flex: 1),
+              for (int i = 0; i < 3; i++)
+                Expanded(
+                  flex: 2,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                    height: 3,
+                    decoration: BoxDecoration(
+                      color: i < currentIndex
+                          ? activeAccent
                           : tokens.borderSubtle,
+                      borderRadius: BorderRadius.circular(999),
                     ),
                   ),
-                  child: Icon(
-                    icons[i],
-                    size: 19,
-                    color: i <= currentIndex
-                        ? Colors.white
-                        : tokens.textSecondary,
-                  ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  labels[i],
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: i <= currentIndex
-                        ? tokens.textPrimary
-                        : tokens.textSecondary,
-                    fontWeight: i <= currentIndex
-                        ? FontWeight.w700
-                        : FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
+              const Spacer(flex: 1),
+            ],
           ),
-          if (i < 2)
-            Expanded(
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOutCubic,
-                height: 3,
-                margin: const EdgeInsets.only(bottom: 20),
-                decoration: BoxDecoration(
-                  color: i < currentIndex
-                      ? (currentIndex == 2
-                            ? tokens.statusDeliveredFg
-                            : tokens.brandPrimary)
-                      : tokens.borderSubtle,
-                  borderRadius: BorderRadius.circular(999),
+        ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            for (int i = 0; i < 4; i++)
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 260),
+                      curve: Curves.easeOutCubic,
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: i <= currentIndex
+                            ? activeAccent
+                            : tokens.surfaceSubtle,
+                        border: Border.all(
+                          color: i <= currentIndex
+                              ? Colors.transparent
+                              : tokens.borderSubtle,
+                        ),
+                      ),
+                      child: Icon(
+                        icons[i],
+                        size: 18,
+                        color: i <= currentIndex
+                            ? Colors.white
+                            : tokens.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.center,
+                        child: Text(
+                          labels[i],
+                          maxLines: 1,
+                          softWrap: false,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: i <= currentIndex
+                                ? tokens.textPrimary
+                                : tokens.textSecondary,
+                            fontWeight: i <= currentIndex
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ],
     );
   }

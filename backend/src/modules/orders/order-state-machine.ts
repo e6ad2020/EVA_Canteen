@@ -1,12 +1,13 @@
 import { ConflictError, ForbiddenError } from '../../shared/errors/app-error.js';
 import type { UserRole } from '../auth/auth.types.js';
 
-export const ORDER_STATUSES = ['pending', 'preparing', 'delivered', 'cancelled'] as const;
+export const ORDER_STATUSES = ['pending', 'preparing', 'ready', 'delivered', 'cancelled'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 export const ALLOWED_STATUS_TRANSITIONS: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
   pending: ['preparing', 'cancelled'],
-  preparing: ['delivered', 'cancelled'],
+  preparing: ['ready', 'cancelled'],
+  ready: ['delivered', 'cancelled'],
   delivered: [],
   cancelled: [],
 };
@@ -44,14 +45,14 @@ export function assertCanCancelOrder(params: {
     throw new ForbiddenError('You can only cancel your own orders.', 'FORBIDDEN');
   }
 
-  if (params.status === 'preparing') {
+  if (params.status === 'preparing' || params.status === 'ready') {
     throw new ForbiddenError(
-      'Orders currently being prepared cannot be cancelled by students.',
+      'Orders currently being prepared or ready for pickup cannot be cancelled by students.',
       'CANNOT_CANCEL_PREPARING_ORDER',
     );
   }
 }
 
 export function shouldTriggerReadyNotification(previous: OrderStatus, next: OrderStatus): boolean {
-  return previous !== 'delivered' && next === 'delivered';
+  return previous !== 'ready' && next === 'ready';
 }

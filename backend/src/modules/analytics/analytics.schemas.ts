@@ -37,6 +37,7 @@ export const analyticsResponseSchema = z.object({
   ordersByStatus: z.object({
     pending: z.number().int().nonnegative(),
     preparing: z.number().int().nonnegative(),
+    ready: z.number().int().nonnegative(),
     delivered: z.number().int().nonnegative(),
     cancelled: z.number().int().nonnegative(),
   }),

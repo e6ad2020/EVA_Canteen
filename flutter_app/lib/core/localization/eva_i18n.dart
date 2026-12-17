@@ -182,7 +182,8 @@ class EvaTranslator {
     },
     'status_pending': {'en': 'Received', 'ar': 'تم الاستلام'},
     'status_preparing': {'en': 'Preparing', 'ar': 'قيد التحضير'},
-    'status_delivered': {'en': 'Ready', 'ar': 'جاهز'},
+    'status_ready': {'en': 'Ready', 'ar': 'جاهز'},
+    'status_delivered': {'en': 'Delivered', 'ar': 'تم التسليم'},
     'pickup_counter_hint': {
       'en': 'Show this pickup code at the counter when collecting your order.',
       'ar': 'أظهر رقم الاستلام هذا عند الكاونتر لاستلام طلبك.',
@@ -230,9 +231,13 @@ class EvaTranslator {
       'en': 'Start preparing',
       'ar': 'بدء التحضير',
     },
-    'kds_mark_delivered': {
+    'kds_mark_ready': {
       'en': 'Mark ready',
       'ar': 'تحديد كجاهز',
+    },
+    'kds_mark_delivered': {
+      'en': 'Mark delivered',
+      'ar': 'تم التسليم',
     },
     'kds_reopen_pending': {'en': 'Move to received', 'ar': 'إرجاع للاستلام'},
     'kds_empty_column': {
@@ -556,8 +561,10 @@ class EvaTranslator {
       'ar': 'لا يمكن نقل الطلب إلى هذه الحالة.',
     },
     'err_cannot_cancel_preparing': {
-      'en': 'Orders being prepared can only be cancelled by kitchen staff.',
-      'ar': 'الطلبات قيد التحضير لا يمكن إلغاؤها إلا بواسطة طاقم المطبخ.',
+      'en':
+          'Orders being prepared or ready for pickup can only be cancelled by kitchen staff.',
+      'ar':
+          'الطلبات قيد التحضير أو الجاهزة للاستلام لا يمكن إلغاؤها إلا بواسطة طاقم المطبخ.',
     },
     'err_category_not_empty': {
       'en': 'Move or delete items in this category before deleting it.',

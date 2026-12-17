@@ -15,20 +15,32 @@ describe('order state machine', () => {
       assertValidStatusTransition('pending', 'cancelled');
     }).not.toThrow();
     expect(() => {
-      assertValidStatusTransition('preparing', 'delivered');
+      assertValidStatusTransition('preparing', 'ready');
     }).not.toThrow();
     expect(() => {
       assertValidStatusTransition('preparing', 'cancelled');
     }).not.toThrow();
+    expect(() => {
+      assertValidStatusTransition('ready', 'delivered');
+    }).not.toThrow();
+    expect(() => {
+      assertValidStatusTransition('ready', 'cancelled');
+    }).not.toThrow();
 
     for (const [from, to] of [
+      ['pending', 'ready'],
       ['pending', 'delivered'],
       ['pending', 'pending'],
+      ['preparing', 'delivered'],
       ['preparing', 'pending'],
+      ['ready', 'preparing'],
+      ['ready', 'pending'],
+      ['delivered', 'ready'],
       ['delivered', 'preparing'],
       ['delivered', 'cancelled'],
       ['cancelled', 'pending'],
       ['cancelled', 'preparing'],
+      ['cancelled', 'ready'],
     ] as const) {
       expect(() => {
         assertValidStatusTransition(from, to);
@@ -36,11 +48,13 @@ describe('order state machine', () => {
     }
   });
 
-  it('triggers ready notification only on transition into delivered', () => {
-    expect(shouldTriggerReadyNotification('preparing', 'delivered')).toBe(true);
-    expect(shouldTriggerReadyNotification('delivered', 'delivered')).toBe(false);
+  it('triggers ready notification only on transition into ready', () => {
+    expect(shouldTriggerReadyNotification('preparing', 'ready')).toBe(true);
+    expect(shouldTriggerReadyNotification('ready', 'ready')).toBe(false);
+    expect(shouldTriggerReadyNotification('ready', 'delivered')).toBe(false);
     expect(shouldTriggerReadyNotification('pending', 'preparing')).toBe(false);
     expect(shouldTriggerReadyNotification('preparing', 'cancelled')).toBe(false);
+    expect(shouldTriggerReadyNotification('ready', 'cancelled')).toBe(false);
   });
 
   it('enforces role-specific cancellation rules', () => {
@@ -64,6 +78,15 @@ describe('order state machine', () => {
 
     expect(() => {
       assertCanCancelOrder({
+        status: 'ready',
+        orderUserId: 'student-1',
+        actorUserId: 'student-1',
+        actorRole: 'student',
+      });
+    }).toThrow(/ready for pickup/i);
+
+    expect(() => {
+      assertCanCancelOrder({
         status: 'pending',
         orderUserId: 'student-1',
         actorUserId: 'student-2',
@@ -74,6 +97,15 @@ describe('order state machine', () => {
     expect(() => {
       assertCanCancelOrder({
         status: 'preparing',
+        orderUserId: 'student-1',
+        actorUserId: 'staff-1',
+        actorRole: 'staff',
+      });
+    }).not.toThrow();
+
+    expect(() => {
+      assertCanCancelOrder({
+        status: 'ready',
         orderUserId: 'student-1',
         actorUserId: 'staff-1',
         actorRole: 'staff',

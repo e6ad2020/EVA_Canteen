@@ -488,7 +488,7 @@ describe.runIf(Boolean(databaseUrl))(
       const [walletAfterCancel] = await db.select().from(users).where(eq(users.id, studentId));
       expect(walletAfterCancel?.balanceMinor).toBe((walletBeforeCancel?.balanceMinor ?? 0) + 8000);
 
-      // Place order #2 -> pending -> preparing -> delivered triggers FCM once + prunes stale token
+      // Place order #2 -> pending -> preparing -> ready (triggers FCM once + prunes stale token) -> delivered
       const deliverKey = `deliver-order-${crypto.randomUUID()}`;
       createdIdempotencyKeys.push(deliverKey);
       const order2Res = await app.inject({
@@ -507,7 +507,7 @@ describe.runIf(Boolean(databaseUrl))(
       const order2Id = order2Res.json<{ order: { id: string } }>().order.id;
       createdOrderIds.push(order2Id);
 
-      // Invalid pending -> delivered jump rejected (409)
+      // Invalid pending -> delivered and pending -> ready jumps rejected (409)
       const invalidJump = await app.inject({
         method: 'PATCH',
         url: `/api/v1/admin/orders/${order2Id}/status`,
@@ -515,6 +515,14 @@ describe.runIf(Boolean(databaseUrl))(
         payload: { status: 'delivered' },
       });
       expect(invalidJump.statusCode).toBe(409);
+
+      const invalidReadyJump = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/orders/${order2Id}/status`,
+        headers: { authorization: `Bearer ${staffToken}` },
+        payload: { status: 'ready' },
+      });
+      expect(invalidReadyJump.statusCode).toBe(409);
 
       // Move to preparing
       const prepRes = await app.inject({
@@ -524,6 +532,15 @@ describe.runIf(Boolean(databaseUrl))(
         payload: { status: 'preparing' },
       });
       expect(prepRes.statusCode).toBe(200);
+
+      // Invalid preparing -> delivered jump rejected (409)
+      const invalidPrepDeliver = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/orders/${order2Id}/status`,
+        headers: { authorization: `Bearer ${staffToken}` },
+        payload: { status: 'delivered' },
+      });
+      expect(invalidPrepDeliver.statusCode).toBe(409);
 
       // Student blocked from cancelling preparing order (403)
       const cancelPrepRes = await app.inject({
@@ -537,8 +554,33 @@ describe.runIf(Boolean(databaseUrl))(
         'CANNOT_CANCEL_PREPARING_ORDER',
       );
 
-      // Move to delivered -> triggers push notifications for EN + AR & prunes stale AR token
+      // Move to ready -> triggers push notifications for EN + AR & prunes stale AR token
       sentPushCalls.length = 0;
+      const readyRes = await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/orders/${order2Id}/status`,
+        headers: { authorization: `Bearer ${staffToken}` },
+        payload: { status: 'ready' },
+      });
+      expect(readyRes.statusCode).toBe(200);
+      expect(
+        readyRes.json<{ order: { readyNotifiedAt: string | null } }>().order.readyNotifiedAt,
+      ).not.toBeNull();
+      expect(sentPushCalls).toHaveLength(2);
+
+      // Student blocked from cancelling ready order (403)
+      const cancelReadyRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/orders/${order2Id}/cancel`,
+        headers: { authorization: `Bearer ${studentToken}` },
+        payload: {},
+      });
+      expect(cancelReadyRes.statusCode).toBe(403);
+      expect(cancelReadyRes.json<{ error: { code: string } }>().error.code).toBe(
+        'CANNOT_CANCEL_PREPARING_ORDER',
+      );
+
+      // Move ready -> delivered -> completes pickup without sending duplicate push notification
       const deliverRes = await app.inject({
         method: 'PATCH',
         url: `/api/v1/admin/orders/${order2Id}/status`,
@@ -546,9 +588,7 @@ describe.runIf(Boolean(databaseUrl))(
         payload: { status: 'delivered' },
       });
       expect(deliverRes.statusCode).toBe(200);
-      expect(
-        deliverRes.json<{ order: { readyNotifiedAt: string | null } }>().order.readyNotifiedAt,
-      ).not.toBeNull();
+      expect(deliverRes.json<{ order: { status: string } }>().order.status).toBe('delivered');
       expect(sentPushCalls).toHaveLength(2);
 
       // Stale token was pruned; valid token still registered
@@ -691,12 +731,13 @@ describe.runIf(Boolean(databaseUrl))(
       const analytics = analyticsRes.json<{
         totalOrders: number;
         totalRevenueMinor: number;
-        ordersByStatus: { cancelled: number; delivered: number };
+        ordersByStatus: { ready: number; cancelled: number; delivered: number };
         lowStockProducts: Array<{ slug: string; quantity: number }>;
       }>();
 
       // Cancelled orders excluded from totalOrders/revenue, but still counted in ordersByStatus.cancelled
       expect(analytics.ordersByStatus.cancelled).toBeGreaterThanOrEqual(1);
+      expect(analytics.ordersByStatus.ready).toBeGreaterThanOrEqual(0);
       expect(analytics.ordersByStatus.delivered).toBeGreaterThanOrEqual(1);
       expect(analytics.totalRevenueMinor).toBeGreaterThan(0);
       expect(analytics.lowStockProducts.some((p) => p.quantity <= 5)).toBe(true);

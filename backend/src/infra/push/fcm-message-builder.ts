@@ -168,7 +168,7 @@ export function buildOrderReadyMulticastMessage(params: {
       orderId: params.orderId,
       orderNumber: params.orderNumber,
       pickupNumber,
-      status: 'delivered',
+      status: 'ready',
       route: '/orders',
       sentAt,
     },

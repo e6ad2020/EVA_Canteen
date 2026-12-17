@@ -63,6 +63,7 @@ describe('FCM message builder', () => {
 
     expect(msg.notification.title).toContain('#012');
     expect(msg.notification.body).toContain('3 items');
+    expect(msg.data.status).toBe('ready');
     expect(msg.android.notification.channelId).toBe('eva_order_ready_v1');
     expect(msg.apns.headers['apns-collapse-id']).toBe('order-uuid-1');
     expect(msg.webpush.fcmOptions?.link).toBe(

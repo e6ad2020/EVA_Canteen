@@ -165,15 +165,15 @@ class NotificationController extends Notifier<NotificationState> {
         if (next == null || next.seq == prev?.seq) {
           return;
         }
-        if (next.status != OrderStatus.delivered) {
-          clearOrderReadyAlerted(next.orderId);
-        } else {
+        if (next.status == OrderStatus.ready) {
           handleWsOrderReady(
             orderId: next.orderId,
             pickupNumber: next.pickupCode.isNotEmpty
                 ? next.pickupCode
                 : next.orderNumber,
           );
+        } else if (next.status != OrderStatus.delivered) {
+          clearOrderReadyAlerted(next.orderId);
         }
       },
     );

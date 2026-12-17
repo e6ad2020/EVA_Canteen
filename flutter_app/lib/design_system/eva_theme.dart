@@ -141,6 +141,8 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
     required this.statusDeliveredFg,
     required this.statusClosedBg,
     required this.statusClosedFg,
+    this.statusCompletedBg = const Color(0xFFE2E8F0),
+    this.statusCompletedFg = const Color(0xFF334155),
     required this.showDoodlePattern,
     this.logoFill = const Color(0xFF5CE1E6),
     this.logoOutline = const Color(0xFF3B01D9),
@@ -174,6 +176,8 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
   final Color statusDeliveredFg;
   final Color statusClosedBg;
   final Color statusClosedFg;
+  final Color statusCompletedBg;
+  final Color statusCompletedFg;
   final bool showDoodlePattern;
   final Color logoFill;
   final Color logoOutline;
@@ -279,6 +283,8 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
           statusDeliveredFg: const Color(0xFF5EEAD4),
           statusClosedBg: const Color(0xFF3B1520),
           statusClosedFg: const Color(0xFFFCA5A5),
+          statusCompletedBg: const Color(0xFF1E293B),
+          statusCompletedFg: const Color(0xFFCBD5E1),
           showDoodlePattern: false,
           logoFill: logoFill,
           logoOutline: logoOutline,
@@ -313,6 +319,8 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
         statusDeliveredFg: const Color(0xFF047857),
         statusClosedBg: const Color(0xFFFEE2E2),
         statusClosedFg: const Color(0xFFB91C1C),
+        statusCompletedBg: const Color(0xFFE2E8F0),
+        statusCompletedFg: const Color(0xFF334155),
         showDoodlePattern: false,
         logoFill: logoFill,
         logoOutline: logoOutline,
@@ -346,6 +354,8 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
         statusDeliveredFg: const Color(0xFF34D399),
         statusClosedBg: const Color(0xFF3A1418),
         statusClosedFg: const Color(0xFFF87171),
+        statusCompletedBg: const Color(0xFF1E293B),
+        statusCompletedFg: const Color(0xFFCBD5E1),
         showDoodlePattern: showDoodlePattern,
         logoFill: logoFill,
         logoOutline: logoOutline,
@@ -382,6 +392,8 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
         statusDeliveredFg: const Color(0xFF2E7D32),
         statusClosedBg: const Color(0xFFFFEBEE),
         statusClosedFg: const Color(0xFFC62828),
+        statusCompletedBg: const Color(0xFFE2E8F0),
+        statusCompletedFg: const Color(0xFF334155),
         showDoodlePattern: false,
         logoFill: logoFill,
         logoOutline: logoOutline,
@@ -418,6 +430,8 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
         statusDeliveredFg: const Color(0xFF2E7D32),
         statusClosedBg: const Color(0xFFFFEBEE),
         statusClosedFg: const Color(0xFFB71C1C),
+        statusCompletedBg: const Color(0xFFE2E8F0),
+        statusCompletedFg: const Color(0xFF334155),
         showDoodlePattern: false,
         logoFill: logoFill,
         logoOutline: logoOutline,
@@ -452,6 +466,8 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
       statusDeliveredFg: const Color(0xFF047857),
       statusClosedBg: const Color(0xFFFEE2E2),
       statusClosedFg: const Color(0xFFB91C1C),
+      statusCompletedBg: const Color(0xFFE2E8F0),
+      statusCompletedFg: const Color(0xFF334155),
       showDoodlePattern: showDoodlePattern,
       logoFill: logoFill,
       logoOutline: logoOutline,
@@ -495,6 +511,8 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
     Color? statusDeliveredFg,
     Color? statusClosedBg,
     Color? statusClosedFg,
+    Color? statusCompletedBg,
+    Color? statusCompletedFg,
     bool? showDoodlePattern,
     Color? logoFill,
     Color? logoOutline,
@@ -528,6 +546,8 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
       statusDeliveredFg: statusDeliveredFg ?? this.statusDeliveredFg,
       statusClosedBg: statusClosedBg ?? this.statusClosedBg,
       statusClosedFg: statusClosedFg ?? this.statusClosedFg,
+      statusCompletedBg: statusCompletedBg ?? this.statusCompletedBg,
+      statusCompletedFg: statusCompletedFg ?? this.statusCompletedFg,
       showDoodlePattern: showDoodlePattern ?? this.showDoodlePattern,
       logoFill: logoFill ?? this.logoFill,
       logoOutline: logoOutline ?? this.logoOutline,
@@ -582,6 +602,16 @@ class EvaTokens extends ThemeExtension<EvaTokens> {
       )!,
       statusClosedBg: Color.lerp(statusClosedBg, other.statusClosedBg, t)!,
       statusClosedFg: Color.lerp(statusClosedFg, other.statusClosedFg, t)!,
+      statusCompletedBg: Color.lerp(
+        statusCompletedBg,
+        other.statusCompletedBg,
+        t,
+      )!,
+      statusCompletedFg: Color.lerp(
+        statusCompletedFg,
+        other.statusCompletedFg,
+        t,
+      )!,
       showDoodlePattern: t < 0.5 ? showDoodlePattern : other.showDoodlePattern,
       logoFill: Color.lerp(logoFill, other.logoFill, t)!,
       logoOutline: Color.lerp(logoOutline, other.logoOutline, t)!,

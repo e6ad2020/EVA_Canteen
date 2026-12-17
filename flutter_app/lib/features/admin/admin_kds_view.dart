@@ -95,6 +95,7 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
 
     final pendingOrders = kdsState.pendingOrders;
     final preparingOrders = kdsState.preparingOrders;
+    final readyOrders = kdsState.readyOrders;
     final archiveOrders = switch (kdsState.statusFilter) {
       OrderStatus.delivered => kdsState.deliveredOrders,
       OrderStatus.cancelled => kdsState.cancelledOrders,
@@ -103,8 +104,11 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final isKanbanWide = constraints.maxWidth >= 820;
+        final isKanbanWide = constraints.maxWidth >= 960;
         final isCompactHeader = constraints.maxWidth < 680;
+        final selectedMobileTab = _mobileStageTab.isLive
+            ? _mobileStageTab
+            : OrderStatus.pending;
 
         final modeToggle = SegmentedButton<bool>(
           showSelectedIcon: false,
@@ -311,12 +315,16 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        ButtonSegment<OrderStatus>(
+                          value: OrderStatus.ready,
+                          label: Text(
+                            '${i18n.t('status_ready')} (${readyOrders.length})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ],
-                      selected: <OrderStatus>{
-                        _mobileStageTab == OrderStatus.preparing
-                            ? OrderStatus.preparing
-                            : OrderStatus.pending,
-                      },
+                      selected: <OrderStatus>{selectedMobileTab},
                       onSelectionChanged: (Set<OrderStatus> sel) {
                         setState(() => _mobileStageTab = sel.first);
                       },
@@ -365,7 +373,7 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
                                   unawaited(kdsNotifier.loadMore()),
                             ),
                           ),
-                          const SizedBox(width: 14),
+                          const SizedBox(width: 12),
                           Expanded(
                             child: _KdsStageColumn(
                               title: i18n.t('status_preparing'),
@@ -383,13 +391,33 @@ class _AdminKdsViewState extends ConsumerState<AdminKdsView> {
                                   unawaited(kdsNotifier.loadMore()),
                             ),
                           ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _KdsStageColumn(
+                              title: i18n.t('status_ready'),
+                              count: readyOrders.length,
+                              headerBg: tokens.statusDeliveredBg,
+                              headerFg: tokens.statusDeliveredFg,
+                              icon: Icons.check_circle_rounded,
+                              orders: readyOrders,
+                              nowNotifier: _nowNotifier,
+                              emptyLabel: i18n.t('kds_empty_column'),
+                              hasMore: kdsState.hasMore,
+                              isLoadingMore: kdsState.isLoadingMore,
+                              loadMoreLabel: i18n.t('load_more_cta'),
+                              onLoadMore: () =>
+                                  unawaited(kdsNotifier.loadMore()),
+                            ),
+                          ),
                         ],
                       ),
                     )
                   : _buildMobileStageList(
-                      _mobileStageTab == OrderStatus.preparing
-                          ? preparingOrders
-                          : pendingOrders,
+                      switch (selectedMobileTab) {
+                        OrderStatus.preparing => preparingOrders,
+                        OrderStatus.ready => readyOrders,
+                        _ => pendingOrders,
+                      },
                       kdsState,
                       i18n,
                       tokens,
@@ -904,6 +932,11 @@ class _KdsTicketCard extends ConsumerWidget {
                         ),
                       if (order.status == OrderStatus.preparing)
                         PopupMenuItem<OrderStatus>(
+                          value: OrderStatus.ready,
+                          child: Text(i18n.t('status_ready')),
+                        ),
+                      if (order.status == OrderStatus.ready)
+                        PopupMenuItem<OrderStatus>(
                           value: OrderStatus.delivered,
                           child: Text(i18n.t('status_delivered')),
                         ),
@@ -1151,7 +1184,7 @@ class _KdsTicketCard extends ConsumerWidget {
                                 unawaited(
                                   notifier.updateOrderStatus(
                                     orderId: order.id,
-                                    status: OrderStatus.delivered,
+                                    status: OrderStatus.ready,
                                   ),
                                 );
                               },
@@ -1162,6 +1195,55 @@ class _KdsTicketCard extends ConsumerWidget {
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                         ),
                         icon: const Icon(Icons.check_circle_rounded, size: 17),
+                        label: Text(
+                          i18n.t('kds_mark_ready'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton.outlined(
+                      tooltip: i18n.t('cancel_order_cta'),
+                      onPressed: isMutating
+                          ? null
+                          : () => unawaited(_promptAndCancelOrder(context, ref)),
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(42, 42),
+                        fixedSize: const Size(42, 42),
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: Icon(
+                        Icons.cancel_outlined,
+                        size: 18,
+                        color: tokens.statusClosedFg,
+                      ),
+                    ),
+                  ],
+                ),
+                OrderStatus.ready => Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: isMutating
+                            ? null
+                            : () {
+                                unawaited(HapticFeedback.heavyImpact());
+                                unawaited(
+                                  notifier.updateOrderStatus(
+                                    orderId: order.id,
+                                    status: OrderStatus.delivered,
+                                  ),
+                                );
+                              },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: tokens.brandPrimary,
+                          foregroundColor: tokens.brandOnPrimary,
+                          minimumSize: const Size(0, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        icon: const Icon(Icons.done_all_rounded, size: 17),
                         label: Text(
                           i18n.t('kds_mark_delivered'),
                           maxLines: 1,
@@ -1221,11 +1303,17 @@ class _KdsTicketCard extends ConsumerWidget {
         valueListenable: nowNotifier,
         child: cardContent,
         builder: (BuildContext context, DateTime now, Widget? child) {
-          final isOverdue = now.difference(createdAt).inMinutes >= 5;
+          final isReadyTicket = order.status == OrderStatus.ready;
+          final isOverdue =
+              !isReadyTicket && now.difference(createdAt).inMinutes >= 5;
           return EvaSurfaceCard(
             borderRadius: 14,
-            borderColor: isOverdue ? tokens.accentAppetite : tokens.borderSubtle,
-            borderWidth: isOverdue ? 1.8 : tokens.borderWidth,
+            borderColor: isReadyTicket
+                ? tokens.statusDeliveredFg.withValues(alpha: 0.65)
+                : (isOverdue ? tokens.accentAppetite : tokens.borderSubtle),
+            borderWidth: isReadyTicket
+                ? 1.5
+                : (isOverdue ? 1.8 : tokens.borderWidth),
             padding: const EdgeInsets.all(14),
             child: child!,
           );

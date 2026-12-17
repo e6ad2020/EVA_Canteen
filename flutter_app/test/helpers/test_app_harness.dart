@@ -1063,7 +1063,9 @@ class MockCanteenBackend {
       }
       final nextStatus = asString(body?['status']);
       _orders[idx]['status'] = nextStatus;
-      if (nextStatus == 'cancelled') {
+      if (nextStatus == 'ready' && _orders[idx]['readyNotifiedAt'] == null) {
+        _orders[idx]['readyNotifiedAt'] = '2026-12-16T09:10:00.000Z';
+      } else if (nextStatus == 'cancelled') {
         _orders[idx]['cancelReason'] = asNullableString(body?['cancelReason']);
       }
       return _json(200, <String, Object?>{'order': _orders[idx]});
@@ -1201,6 +1203,7 @@ class MockCanteenBackend {
         'ordersByStatus': <String, int>{
           'pending': 1,
           'preparing': 0,
+          'ready': 0,
           'delivered': 1,
           'cancelled': 0,
         },

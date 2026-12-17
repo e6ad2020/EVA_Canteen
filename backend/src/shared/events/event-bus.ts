@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 
-export type OrderLifecycleStatus = 'pending' | 'preparing' | 'delivered' | 'cancelled';
+export type OrderLifecycleStatus = 'pending' | 'preparing' | 'ready' | 'delivered' | 'cancelled';
 export type PaymentMethodType = 'cash' | 'card' | 'wallet';
 
 export interface OrderCreatedEvent {

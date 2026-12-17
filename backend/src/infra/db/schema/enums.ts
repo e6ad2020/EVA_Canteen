@@ -5,6 +5,7 @@ export const userRoleEnum = pgEnum('user_role', ['student', 'staff', 'admin']);
 export const orderStatusEnum = pgEnum('order_status', [
   'pending',
   'preparing',
+  'ready',
   'delivered',
   'cancelled',
 ]);

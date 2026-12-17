@@ -13,7 +13,7 @@ import '../helpers/test_app_harness.dart';
 void main() {
   group('Admin KDS Transitions, RBAC Route Guard & Ops Tools', () {
     testWidgets(
-      'admin KDS transitions pending -> preparing -> delivered and displays in Archive',
+      'admin KDS transitions pending -> preparing -> ready -> delivered and displays in Archive',
       (WidgetTester tester) async {
         const i18n = EvaTranslator(
           langCode: 'en',
@@ -30,6 +30,9 @@ void main() {
         );
 
         expect(find.text(i18n.t('admin_kds_title')), findsOneWidget);
+        expect(find.text(i18n.t('status_pending')), findsWidgets);
+        expect(find.text(i18n.t('status_preparing')), findsWidgets);
+        expect(find.text(i18n.t('status_ready')), findsWidgets);
         expect(find.text('#001'), findsWidgets);
         expect(find.text('ORD-261216-001'), findsWidgets);
 
@@ -46,7 +49,22 @@ void main() {
           isTrue,
         );
 
-        // Advance preparing -> delivered
+        // Advance preparing -> ready (stays visible in Ready column on Live screen)
+        await tester.tap(find.text(i18n.t('kds_mark_ready')).first);
+        await pumpFrames(tester);
+        expect(
+          env.backend.requests.any(
+            (r) =>
+                r.method == 'PATCH' &&
+                r.uri.path == '/api/v1/admin/orders/ord-pending-1/status' &&
+                r.bodyJson?['status'] == 'ready',
+          ),
+          isTrue,
+        );
+        expect(find.text('#001'), findsWidgets);
+        expect(find.text(i18n.t('kds_mark_delivered')), findsOneWidget);
+
+        // Advance ready -> delivered (disappears from Live screen into Archive)
         await tester.tap(find.text(i18n.t('kds_mark_delivered')).first);
         await pumpFrames(tester);
         expect(
@@ -58,6 +76,7 @@ void main() {
           ),
           isTrue,
         );
+        expect(find.text('ORD-261216-001'), findsNothing);
 
         // Switch to Archive view
         await tester.tap(find.text(i18n.t('kds_archive_toggle')).first);
@@ -66,6 +85,7 @@ void main() {
         expect(find.text('ORD-261216-001'), findsWidgets);
         expect(find.text('#009'), findsWidgets);
         expect(find.text('ORD-261215-009'), findsWidgets);
+        expect(find.text(i18n.t('status_delivered')), findsWidgets);
       },
     );
 
@@ -165,7 +185,7 @@ void main() {
       },
     );
 
-    test('AdminKdsNotifier sorts pending and preparing orders deterministically', () async {
+    test('AdminKdsNotifier sorts pending, preparing, and ready orders and updates activeKdsCount', () async {
       final container = await createTestContainer(
         initialTokens: const AuthTokens(
           accessToken: 'access-admin-1',
@@ -176,11 +196,41 @@ void main() {
       addTearDown(container.dispose);
 
       await waitForAuthHydration(container);
-      await container.read(adminKdsProvider.notifier).refresh();
-      final kds = container.read(adminKdsProvider);
+      final kdsNotifier = container.read(adminKdsProvider.notifier);
+      await kdsNotifier.refresh();
+      var kds = container.read(adminKdsProvider);
       expect(kds.pendingOrders.length, 1);
+      expect(kds.preparingOrders, isEmpty);
+      expect(kds.readyOrders, isEmpty);
+      expect(kds.activeKdsCount, 1);
       expect(kds.pendingOrders.first.orderNumber, 'ORD-261216-001');
       expect(kds.pendingOrders.first.pickupCode, '#001');
+
+      await kdsNotifier.updateOrderStatus(
+        orderId: 'ord-pending-1',
+        status: OrderStatus.preparing,
+      );
+      kds = container.read(adminKdsProvider);
+      expect(kds.preparingOrders.length, 1);
+      expect(kds.activeKdsCount, 1);
+
+      await kdsNotifier.updateOrderStatus(
+        orderId: 'ord-pending-1',
+        status: OrderStatus.ready,
+      );
+      kds = container.read(adminKdsProvider);
+      expect(kds.preparingOrders, isEmpty);
+      expect(kds.readyOrders.length, 1);
+      expect(kds.activeKdsCount, 1);
+
+      await kdsNotifier.updateOrderStatus(
+        orderId: 'ord-pending-1',
+        status: OrderStatus.delivered,
+      );
+      kds = container.read(adminKdsProvider);
+      expect(kds.readyOrders, isEmpty);
+      expect(kds.deliveredOrders.length, 1);
+      expect(kds.activeKdsCount, 0);
     });
 
     testWidgets(
