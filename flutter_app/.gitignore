@@ -50,3 +50,7 @@ app.*.map.json
 # Firebase native config files (provide locally or via CI secrets)
 /android/app/google-services.json
 /ios/Runner/GoogleService-Info.plist
+
+# Cloudflare Wrangler local state
+.wrangler/
+.dev.vars*

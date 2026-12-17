@@ -8,6 +8,26 @@ class ServerOriginConfig {
 
   String? customHttpOrigin;
 
+  @visibleForTesting
+  static bool isStaticFrontendHost(String host) {
+    final normalized = host.toLowerCase();
+    return normalized.endsWith('github.io') ||
+        normalized.endsWith('pages.dev') ||
+        normalized.endsWith('workers.dev') ||
+        normalized.endsWith('netlify.app') ||
+        normalized.endsWith('vercel.app');
+  }
+
+  @visibleForTesting
+  static String resolveOriginForWebBase(Uri base) {
+    if (base.scheme == 'http' || base.scheme == 'https') {
+      if (!isStaticFrontendHost(base.host)) {
+        return '${base.scheme}://${base.authority}';
+      }
+    }
+    return defaultOrigin;
+  }
+
   String get httpBaseUrl {
     final override = customHttpOrigin?.trim();
     if (override != null && override.isNotEmpty) {
@@ -16,18 +36,7 @@ class ServerOriginConfig {
           : override;
     }
     if (kIsWeb) {
-      final base = Uri.base;
-      if (base.scheme == 'http' || base.scheme == 'https') {
-        final host = base.host.toLowerCase();
-        final isStaticHost =
-            host.endsWith('github.io') ||
-            host.endsWith('pages.dev') ||
-            host.endsWith('netlify.app') ||
-            host.endsWith('vercel.app');
-        if (!isStaticHost) {
-          return '${base.scheme}://${base.authority}';
-        }
-      }
+      return resolveOriginForWebBase(Uri.base);
     }
     return defaultOrigin;
   }
